@@ -68,3 +68,20 @@ fn settings_toggles_flow_into_the_glass_appearance() {
     a.tap(p(200.0, 128.0 + 28.0 + 26.0)); // dark mode
     assert!(a.dark && a.scene.appearance.dark);
 }
+
+#[test]
+fn row_hits_cover_every_list_action_for_the_player() {
+    use aras_demo::app::Act;
+    let acts = |tab| {
+        let mut a = App::new(true);
+        a.select_tab(tab);
+        a.row_hits().into_iter().map(|r| r.0).collect::<Vec<_>>()
+    };
+    assert_eq!((0..12).map(Act::Select).collect::<Vec<_>>(), acts(Tab::Servers));
+    assert_eq!((0..4).map(Act::Tool).collect::<Vec<_>>(), acts(Tab::Tools));
+    let s = acts(Tab::Settings);
+    for want in [Act::Dark, Act::ReduceTransparency, Act::ReduceMotion] {
+        assert!(s.contains(&want), "{want:?} missing from the Settings rows");
+    }
+    assert_eq!("select:3", Act::Select(3).name());
+}

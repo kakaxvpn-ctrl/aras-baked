@@ -19,11 +19,13 @@ const TOOLBAR_Y: f32 = 67.0;
 const BAR_W: f32 = 360.0;
 const BAR_H: f32 = 62.0;
 const BAR_Y: f32 = H - 25.0 - BAR_H;
-const MENU_W: f32 = 250.0;
-const MENU_ITEM: f32 = 48.0;
-const MENU_ITEMS: [&str; 5] = ["Add from clipboard", "Scan QR code", "Test server latency", "Sort by ping", "Refresh subscription"];
+pub const MENU_W: f32 = 250.0;
+pub const MENU_ITEM: f32 = 48.0;
+pub const MENU_ITEMS: [&str; 5] = ["Add from clipboard", "Scan QR code", "Test server latency", "Sort by ping", "Refresh subscription"];
 /// Design space is RTL; true mirrors everything for English.
 pub const MIRROR: bool = true;
+/// Left edge (pt) of the menu panel once it is open: the baked-frame player keeps its live overlays out of it.
+pub const MENU_LEFT: f32 = if MIRROR { W - 16.0 - MENU_W } else { 16.0 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab { Connect, Servers, Tools, Settings }
@@ -61,7 +63,20 @@ const TOOLS: [(&str, &str); 4] = [
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Act { None, Select(usize), Tool(usize), Dark, ReduceTransparency, ReduceMotion }
+pub enum Act { None, Select(usize), Tool(usize), Dark, ReduceTransparency, ReduceMotion }
+impl Act {
+    /// Stable name for the baked-frame player's manifest ("select:3", "tool:1", "dark", "rt", "rm", "").
+    pub fn name(self) -> String {
+        match self {
+            Act::None => String::new(),
+            Act::Select(i) => format!("select:{i}"),
+            Act::Tool(i) => format!("tool:{i}"),
+            Act::Dark => "dark".into(),
+            Act::ReduceTransparency => "rt".into(),
+            Act::ReduceMotion => "rm".into(),
+        }
+    }
+}
 
 enum Lead { None, Flag(&'static str, Rgba, bool), Dot(Rgba) }
 enum Trail { None, Ping(u32), Toggle(bool), Value(String), Chevron }
@@ -78,6 +93,9 @@ pub struct App {
     pub scroll: f32,
     /// Bake mode: leave out text that changes every second (timer, speeds); the player draws it live.
     pub bake: bool,
+    /// Bake mode: draw the server list without the selected-row ring and blue title. The player draws the
+    /// selected row itself (a sprite), so one set of scrolling frames serves every selection.
+    pub hide_selection: bool,
     /// True: the fake handshake finishes by itself after 1.6 s. False: wait for `set_connected()` (a real core).
     pub auto_connect: bool,
     time: f32,
@@ -109,7 +127,7 @@ impl App {
         let tab_bar = scene.add(Glass::new(Rect::new((W - BAR_W) * 0.5, BAR_Y, BAR_W, BAR_H)).shape(Shape::Capsule));
         let mut app = Self {
             scene, tab: Tab::Connect, conn: Conn::Off, dark, selected: 0, tools_on: [false, false, true, false],
-            scroll: 0.0, bake: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, more, pill: None, action: None, tab_bar, menu: None, toolbar, content_dirty: true,
+            scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, more, pill: None, action: None, tab_bar, menu: None, toolbar, content_dirty: true,
         };
         app.sync_glass();
         app.sel_x = app.tab_cx(Tab::Connect);
@@ -186,7 +204,7 @@ impl App {
         // 2. glass
         if let Some(id) = hit {
             if id == self.more { self.open_menu(); }
-            else if Some(id) == self.action { self.on_action(); }
+            else if Some(id) == self.action && self.tab == Tab::Connect { self.on_action(); }
             return true;
         }
         // 3. tab bar (not interactive glass: the selection capsule is host drawn)
@@ -252,6 +270,7 @@ impl App {
             ("connect", [c.x, c.y, c.width, c.height]),
             ("tabbar", [(W - BAR_W) * 0.5, BAR_Y, BAR_W, BAR_H]),
             ("server_card", [16.0, 520.0, 370.0, 76.0]),
+            ("search", [Self::search_rect().x, Self::search_rect().y, Self::search_rect().width, Self::search_rect().height]),
         ]
     }
 
@@ -303,7 +322,7 @@ impl App {
     fn sections(&self) -> Vec<Section> {
         match self.tab {
             Tab::Servers => {
-                let row = |i: usize| { let s = &SERVERS[i]; Row { title: s.name.into(), sub: Some(s.proto.into()), lead: Lead::Flag(s.code, s.hue, i == self.selected), trail: Trail::Ping(s.ping), act: Act::Select(i), h: 64.0 } };
+                let row = |i: usize| { let s = &SERVERS[i]; Row { title: s.name.into(), sub: Some(s.proto.into()), lead: Lead::Flag(s.code, s.hue, i == self.selected && !self.hide_selection), trail: Trail::Ping(s.ping), act: Act::Select(i), h: 64.0 } };
                 vec![Section { header: "Suggested", rows: (0..4).map(row).collect() }, Section { header: "All servers", rows: (4..12).map(row).collect() }]
             }
             Tab::Tools => vec![Section {
@@ -330,7 +349,8 @@ impl App {
         for s in self.sections() { y += 28.0 + s.rows.iter().map(|r| r.h).sum::<f32>() + 20.0; }
         y
     }
-    fn row_hits(&self) -> Vec<(Act, f32, f32)> {
+    /// Every row of the current tab as (action, top y, height) in points, at the current scroll offset.
+    pub fn row_hits(&self) -> Vec<(Act, f32, f32)> {
         let mut out = vec![];
         let mut y = 128.0 - self.scroll;
         for s in self.sections() {
@@ -425,15 +445,7 @@ impl App {
         let subc = if matches!(self.conn, Conn::On(_)) { [52, 199, 89, 255] } else { self.ink2() };
         text.draw(cv.pm, cv.s, &sub, 0.0, 474.0, W, if matches!(self.conn, Conn::On(_)) { 20.0 } else { 15.0 }, 600, subc, Align::Center);
 
-        // selected server card
-        let s = &SERVERS[self.selected];
-        cv.rr(16.0, 520.0, 370.0, 76.0, 26.0, self.card());
-        cv.circle(350.0, 558.0, 22.0, s.hue);
-        text.draw(cv.pm, cv.s, s.code, 328.0, 558.0, 44.0, 15.0, 700, [255, 255, 255, 255], Align::Center);
-        text.draw(cv.pm, cv.s, s.name, 120.0, 546.0, 198.0, 17.0, 600, self.ink(), Align::Right);
-        text.draw(cv.pm, cv.s, s.proto, 120.0, 570.0, 198.0, 13.0, 400, self.ink2(), Align::Right);
-        cv.poly(&[(38.0, 549.0), (32.0, 558.0), (38.0, 567.0)], false, 2.0, alpha(self.ink2(), 0.7));
-        text.draw(cv.pm, cv.s, &format!("{} ms", s.ping), 48.0, 558.0, 70.0, 15.0, 600, ping_color(s.ping), Align::Left);
+        self.draw_server_card(cv, text, self.selected);
 
         // stats
         let on = if let Conn::On(t) = self.conn { Some(t) } else { None };
@@ -450,6 +462,33 @@ impl App {
             text.draw(cv.pm, cv.s, label, x + 16.0, 612.0 + 30.0, 110.0, 14.0, 400, self.ink2(), Align::Right);
             if !(self.bake && on.is_some()) { text.draw(cv.pm, cv.s, &format!("{val} MB/s"), x + 8.0, 612.0 + 62.0, 161.0, 20.0, 600, self.ink(), Align::Right); }
         }
+    }
+
+    /// The selected-server card of the Connect page (opaque, never under glass).
+    fn draw_server_card(&self, cv: &mut Canvas, text: &mut Text, idx: usize) {
+        let s = &SERVERS[idx];
+        cv.rr(16.0, 520.0, 370.0, 76.0, 26.0, self.card());
+        cv.circle(350.0, 558.0, 22.0, s.hue);
+        text.draw(cv.pm, cv.s, s.code, 328.0, 558.0, 44.0, 15.0, 700, [255, 255, 255, 255], Align::Center);
+        text.draw(cv.pm, cv.s, s.name, 120.0, 546.0, 198.0, 17.0, 600, self.ink(), Align::Right);
+        text.draw(cv.pm, cv.s, s.proto, 120.0, 570.0, 198.0, 13.0, 400, self.ink2(), Align::Right);
+        cv.poly(&[(38.0, 549.0), (32.0, 558.0), (38.0, 567.0)], false, 2.0, alpha(self.ink2(), 0.7));
+        text.draw(cv.pm, cv.s, &format!("{} ms", s.ping), 48.0, 558.0, 70.0, 15.0, 600, ping_color(s.ping), Align::Left);
+    }
+
+    /// Sprite for a baked-frame player: just the server card for server `idx`, on a transparent pixmap.
+    pub fn draw_card_sprite(&self, pm: &mut Pixmap, text: &mut Text, scale: f32, idx: usize) {
+        text.mirror = MIRROR;
+        let mut cv = Canvas { pm, s: scale, mirror: MIRROR };
+        self.draw_server_card(&mut cv, text, idx);
+    }
+
+    /// Sprite for a baked-frame player: the lists of the current tab (cards, rows, toggles) without the page
+    /// background or scroll fade, on a transparent pixmap. Crop one row out of it.
+    pub fn draw_lists_sprite(&self, pm: &mut Pixmap, text: &mut Text, scale: f32) {
+        text.mirror = MIRROR;
+        let mut cv = Canvas { pm, s: scale, mirror: MIRROR };
+        self.content_lists(&mut cv, text);
     }
 
     fn content_lists(&self, cv: &mut Canvas, text: &mut Text) {

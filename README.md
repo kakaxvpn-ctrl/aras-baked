@@ -12,25 +12,32 @@ An experiment: instead of running a glass shader on the phone, **render the whol
 
 ## How the player decides what to show
 - **At rest:** one frame (`off`, `on`, `tools`, `settings`).
-- **Servers tab:** the list scroll is *scrubbed*: frame = scroll offset / 3 pt (104 frames).
-- **Connect / cancel / disconnect, menu open/close:** short sequences played by time.
+- **Servers tab:** the list scroll is *scrubbed*: frame = scroll offset / 1 pt (309 frames), nearest decoded frame while flinging.
+- **Connect / cancel / disconnect, menu open/close:** sequences played by time, 60 fps.
 - **Swipe left/right or tap a tab:** slide between two baked frames.
+- **Theme and Reduce transparency:** four fully baked looks (`dark`, `dark_rt`, `light`, `light_rt`); the Settings toggles swap the look with a cross-fade.
+- **Selected server, Tools toggles, Reduce motion:** small transparent *difference sprites* (`frames/<look>/sprites/*.png`) drawn over the frames; state is saved in SharedPreferences.
+- **Menu items:** tapping one closes the menu and shows a toast (the clipboard / QR / latency actions need the real app behind them).
 - **Timer and speeds:** drawn live on top of the frames (they change every second).
-- **Hit layer:** rectangles in `manifest.json` (design points, 402 x 874) map taps to actions.
+- **Hit layer:** rectangles in `manifest.json` (design points, 402 x 874) map taps to actions; list rows come from the baker's own layout.
 
-## Known limits (this is a test, so they are the point)
-- Only dark theme and English are baked. Each extra theme/language multiplies the frames.
-- State that changes the picture needs more frames: selecting a server, toggles, search text are **not** baked.
-  (Tapping a server row does nothing; toggles in Tools/Settings are frozen.) This is the main finding of the test.
-- The menu works over Connect (when disconnected), Servers (scrolled to top), Tools and Settings.
+## Known limits
+- Only English is baked. Each extra language multiplies the frames.
+- Typing in the search field is not possible (a text field cannot be baked); tapping it does nothing.
+- Selection / toggle sprites are drawn over the baked frame, so while a *menu morph* is playing they are clipped off the menu panel.
 - The handshake is a 1.6 s timer, standing in for the Xray core.
-- Not verified here: the Android build itself and any on-device performance. The HUD at the top-left shows draw time.
+- Not verified here: the Android build itself and any on-device performance. The HUD at the top-left shows draw time, cache use and the current look.
+
+## Quality knobs
+`BAKE_SCALE` (pixels per point, default 2.0 = 804 x 1748), `BAKE_QUALITY` (JPEG, default 90, 4:4:4 chroma), `BAKE_FPS` (60), `BAKE_STEP` (Servers scroll points per frame, 1).
+One look at the defaults is about 815 frames / 110 MB. Raise `BAKE_SCALE` for a sharper picture (the phone needs the memory to cache frames).
 
 ## Re-bake
 ```sh
-cd baker && cargo run --release --bin bake -- ../android/app/src/main/assets
+cd baker && cargo run --release --bin bake -- ../android/app/src/main/assets          # all four looks
+cargo run --release --bin bake -- ../android/app/src/main/assets dark   # just one
 ```
-(or run the workflow manually with "rebake" ticked). Needs a GPU adapter; a software Vulkan (llvmpipe) is enough.
+(CI does this for you on every push.) Needs a GPU adapter; a software Vulkan (llvmpipe) is enough.
 Rust 1.99+ is liquid-rust's MSRV; older toolchains work with `--ignore-rust-version`.
 
 ## Credits

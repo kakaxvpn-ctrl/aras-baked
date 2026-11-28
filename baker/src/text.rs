@@ -41,11 +41,23 @@ impl Text {
         } else {
             (x, align)
         };
-        let px = size * scale;
+        let attrs = Attrs::new().family(Family::Name("Inter")).weight(Weight(weight));
+        // Shrink to fit: a label wider than its box would wrap onto a second line and overprint the row below.
+        let mut px = size * scale;
+        {
+            let mut probe = Buffer::new(&mut self.fs, Metrics::new(px, (px * 1.4).ceil()));
+            probe.set_size(&mut self.fs, None, None);
+            probe.set_text(&mut self.fs, s, &attrs, Shaping::Advanced);
+            probe.shape_until_scroll(&mut self.fs, false);
+            let wide = probe.layout_runs().map(|r| r.line_w).fold(0.0_f32, f32::max);
+            let room = w * scale;
+            if wide > room && wide > 0.0 {
+                px = (px * room / wide * 0.99).max(px * 0.7);
+            }
+        }
         let lh = (px * 1.4).ceil();
         let mut buf = Buffer::new(&mut self.fs, Metrics::new(px, lh));
         buf.set_size(&mut self.fs, Some(w * scale), Some(lh * 2.0));
-        let attrs = Attrs::new().family(Family::Name("Inter")).weight(Weight(weight));
         buf.set_text(&mut self.fs, s, &attrs, Shaping::Advanced);
         for line in buf.lines.iter_mut() {
             line.set_align(Some(align));
