@@ -49,7 +49,7 @@ pub const SERVERS: [Server; 12] = [
     Server { name: "Japan · Tokyo", proto: "Hysteria2 · UDP", code: "JP", ping: 188, hue: [175, 82, 222, 255] },
     Server { name: "USA · New York", proto: "VLESS · XHTTP", code: "US", ping: 164, hue: [88, 86, 214, 255] },
     Server { name: "France · Paris", proto: "VMess · WS · TLS", code: "FR", ping: 69, hue: [0, 199, 190, 255] },
-    Server { name: "UK · London", proto: "Trojan · TLS", code: "GB", ping: 81, hue: [255, 204, 0, 255] },
+    Server { name: "UK · London", proto: "Trojan · TLS", code: "GB", ping: 81, hue: [255, 184, 0, 255] },
     Server { name: "Sweden · Stockholm", proto: "VLESS · Reality · TCP", code: "SE", ping: 77, hue: [50, 173, 230, 255] },
     Server { name: "Canada · Montréal", proto: "Shadowsocks", code: "CA", ping: 142, hue: [255, 100, 130, 255] },
     Server { name: "Singapore", proto: "Hysteria2 · UDP", code: "SG", ping: 214, hue: [162, 132, 94, 255] },
@@ -162,7 +162,7 @@ impl App {
     }
 
     fn connect_material(&self) -> Material {
-        match self.conn { Conn::On(_) => Material::tinted(Color::RED), _ => Material::tinted(Color::BLUE) }
+        match self.conn { Conn::On(_) => Material::tinted(Color::hex(0x386A20)), _ => Material::tinted(Color::hex(0x415F91)) }
     }
 
     // ---------- input ----------
@@ -362,17 +362,24 @@ impl App {
     }
 
     // ---------- theme ----------
-    fn ink(&self) -> Rgba { if self.dark { [245, 245, 247, 255] } else { [18, 18, 22, 255] } }
-    fn ink2(&self) -> Rgba { if self.dark { [152, 152, 160, 255] } else { [110, 110, 120, 255] } }
-    fn card(&self) -> Rgba { if self.dark { [28, 28, 30, 255] } else { [255, 255, 255, 255] } }
-    fn sep(&self) -> Rgba { if self.dark { [255, 255, 255, 36] } else { [0, 0, 0, 30] } }
-    fn conn_color(&self) -> Rgba {
-        let idle: Rgba = if self.dark { [96, 108, 140, 255] } else { [120, 132, 168, 255] };
-        let busy: Rgba = [0, 136, 255, 255];
-        let on: Rgba = [52, 199, 89, 255];
-        let base = if matches!(self.conn, Conn::Connecting(_)) { busy } else { idle };
-        mix(base, on, self.conn_a)
-    }
+    // Material 3 colour roles (seed: blue). Light / dark.
+    fn pick(&self, l: Rgba, d: Rgba) -> Rgba { if self.dark { d } else { l } }
+    fn ink(&self) -> Rgba { self.pick([25, 28, 32, 255], [226, 226, 233, 255]) }            // on-surface
+    fn ink2(&self) -> Rgba { self.pick([68, 71, 78, 255], [196, 198, 208, 255]) }           // on-surface-variant
+    fn card(&self) -> Rgba { self.pick([236, 237, 247, 255], [29, 32, 36, 255]) }           // surface-container
+    fn sep(&self) -> Rgba { self.pick([196, 198, 208, 255], [68, 71, 78, 255]) }            // outline-variant
+    fn outline(&self) -> Rgba { self.pick([116, 119, 127, 255], [142, 144, 153, 255]) }
+    fn primary(&self) -> Rgba { self.pick([65, 95, 145, 255], [170, 199, 255, 255]) }
+    fn on_primary(&self) -> Rgba { self.pick([255, 255, 255, 255], [10, 48, 95, 255]) }
+    fn primary_container(&self) -> Rgba { self.pick([214, 227, 255, 255], [40, 71, 119, 255]) }
+    fn on_primary_container(&self) -> Rgba { self.pick([0, 27, 62, 255], [214, 227, 255, 255]) }
+    fn secondary_container(&self) -> Rgba { self.pick([219, 226, 249, 255], [62, 71, 89, 255]) }
+    fn on_secondary_container(&self) -> Rgba { self.pick([19, 28, 44, 255], [219, 226, 249, 255]) }
+    fn green(&self) -> Rgba { self.pick([56, 106, 32, 255], [156, 214, 125, 255]) }
+    fn green_container(&self) -> Rgba { self.pick([184, 240, 154, 255], [32, 82, 12, 255]) }
+    fn conn_color(&self) -> Rgba { mix(self.primary(), self.green(), self.conn_a) }
+    fn conn_container(&self) -> Rgba { mix(self.primary_container(), self.green_container(), self.conn_a) }
+    fn on_conn_container(&self) -> Rgba { mix(self.on_primary_container(), self.pick([6, 33, 0, 255], [184, 240, 154, 255]), self.conn_a) }
 
     // ---------- layer 1: content ----------
     pub fn draw_content(&self, pm: &mut Pixmap, text: &mut Text, scale: f32) {
@@ -411,27 +418,24 @@ impl App {
     }
 
     fn bg(&self) -> (Rgba, Rgba) {
-        if self.dark { ([0, 0, 0, 255], [12, 13, 20, 255]) } else { ([242, 243, 249, 255], [229, 233, 245, 255]) }
+        if self.dark { ([17, 19, 24, 255], [17, 19, 24, 255]) } else { ([249, 249, 255, 255], [249, 249, 255, 255]) }  // surface
     }
 
     fn content_connect(&self, cv: &mut Canvas, text: &mut Text) {
         let (cx, cy) = (W * 0.5, 292.0);
         let c = self.conn_color();
-        cv.glow(cx, cy, 250.0, alpha(c, if self.dark { 0.42 } else { 0.30 }));
-        let ring_a = if self.dark { 0.22 } else { 0.30 };
-        cv.ring(cx, cy, 130.0, 1.5, alpha(c, ring_a * 0.6));
-        cv.ring(cx, cy, 112.0, 1.5, alpha(c, ring_a));
+        // M3 expressive shape: a large rounded square that relaxes towards a circle when connected.
+        let r = 64.0 + 20.0 * self.conn_a;
         if let Conn::Connecting(_) = self.conn {
             for k in 0..3 {
                 let ph = (self.time * 0.7 + k as f32 / 3.0).fract();
-                cv.ring(cx, cy, 96.0 + ph * 52.0, 2.0, alpha(c, (1.0 - ph) * 0.5));
+                let g = 84.0 + ph * 50.0;
+                cv.rr(cx - g, cy - g, 2.0 * g, 2.0 * g, r + ph * 50.0, alpha(c, (1.0 - ph) * 0.22));
             }
         }
-        cv.circle(cx, cy, 92.0, alpha(c, 0.18));
-        cv.rr_vgrad(cx - 84.0, cy - 84.0, 168.0, 168.0, 84.0, mix(c, [255, 255, 255, 255], 0.22), mix(c, [0, 0, 0, 255], 0.15));
-        cv.ring(cx, cy, 83.0, 1.5, [255, 255, 255, 70]);
-        // power glyph
-        let white: Rgba = [255, 255, 255, 255];
+        cv.rr(cx - 104.0, cy - 104.0, 208.0, 208.0, r + 20.0, alpha(self.conn_container(), 0.55));
+        cv.rr(cx - 84.0, cy - 84.0, 168.0, 168.0, r, self.conn_container());
+        let white = self.on_conn_container();
         let pts: Vec<(f32, f32)> = (0..=48).map(|i| { let a = (42.0 + 276.0 * i as f32 / 48.0).to_radians(); (cx + 30.0 * a.sin(), cy - 30.0 * a.cos()) }).collect();
         cv.poly(&pts, false, 6.0, white);
         cv.poly(&[(cx, cy - 40.0), (cx, cy - 6.0)], false, 6.0, white);
@@ -442,7 +446,7 @@ impl App {
             Conn::On(t) => ("Connected".to_string(), { let s = t as u32 + 754; if self.bake { String::new() } else { format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } }),
         };
         text.draw(cv.pm, cv.s, &title, 0.0, 440.0, W, 30.0, 700, self.ink(), Align::Center);
-        let subc = if matches!(self.conn, Conn::On(_)) { [52, 199, 89, 255] } else { self.ink2() };
+        let subc = if matches!(self.conn, Conn::On(_)) { self.green() } else { self.ink2() };
         text.draw(cv.pm, cv.s, &sub, 0.0, 474.0, W, if matches!(self.conn, Conn::On(_)) { 20.0 } else { 15.0 }, 600, subc, Align::Center);
 
         self.draw_server_card(cv, text, self.selected);
@@ -451,10 +455,10 @@ impl App {
         let on = if let Conn::On(t) = self.conn { Some(t) } else { None };
         let dl = on.map_or("0".to_string(), |t| format!("{:.1}", 12.4 + 3.1 * (t * 0.9).sin()));
         let ul = on.map_or("0".to_string(), |t| format!("{:.1}", 1.8 + 0.6 * (t * 1.3).cos()));
-        for (i, (label, val, col)) in [("Download", dl, [0u8, 136, 255, 255]), ("Upload", ul, [52, 199, 89, 255])].into_iter().enumerate() {
+        for (i, (label, val, col)) in [("Download", dl, self.primary()), ("Upload", ul, self.green())].into_iter().enumerate() {
             let x = if i == 0 { 209.0 } else { 16.0 };
-            cv.rr(x, 612.0, 177.0, 84.0, 26.0, self.card());
-            cv.circle(x + 177.0 - 30.0, 612.0 + 30.0, 14.0, alpha(col, 0.16));
+            cv.rr(x, 612.0, 177.0, 84.0, 24.0, self.card());
+            cv.rr(x + 177.0 - 46.0, 612.0 + 14.0, 32.0, 32.0, 12.0, alpha(col, 0.18));
             let (ax, ay) = (x + 177.0 - 30.0, 612.0 + 30.0);
             let d = if i == 0 { 1.0 } else { -1.0 };
             cv.poly(&[(ax, ay - 5.0 * d), (ax, ay + 5.0 * d), (ax - 4.0, ay + 1.0 * d)], false, 2.0, col);
@@ -467,7 +471,7 @@ impl App {
     /// The selected-server card of the Connect page (opaque, never under glass).
     fn draw_server_card(&self, cv: &mut Canvas, text: &mut Text, idx: usize) {
         let s = &SERVERS[idx];
-        cv.rr(16.0, 520.0, 370.0, 76.0, 26.0, self.card());
+        cv.rr(16.0, 520.0, 370.0, 76.0, 28.0, self.card());
         cv.circle(350.0, 558.0, 22.0, s.hue);
         text.draw(cv.pm, cv.s, s.code, 328.0, 558.0, 44.0, 15.0, 700, [255, 255, 255, 255], Align::Center);
         text.draw(cv.pm, cv.s, s.name, 120.0, 546.0, 198.0, 17.0, 600, self.ink(), Align::Right);
@@ -495,10 +499,10 @@ impl App {
         let mut y = 128.0 - self.scroll;
         let (left, right) = (16.0, 386.0);
         for sec in self.sections() {
-            text.draw(cv.pm, cv.s, sec.header, left, y + 10.0, right - left - 8.0, 13.0, 600, self.ink2(), Align::Right);
+            text.draw(cv.pm, cv.s, sec.header, left, y + 10.0, right - left - 12.0, 14.0, 600, self.primary(), Align::Right);
             y += 28.0;
             let total: f32 = sec.rows.iter().map(|r| r.h).sum();
-            cv.rr(left, y, right - left, total, 26.0, self.card());
+            cv.rr(left, y, right - left, total, 28.0, self.card());
             let n = sec.rows.len();
             for (i, r) in sec.rows.iter().enumerate() {
                 self.draw_row(cv, text, r, y, i + 1 < n);
@@ -513,32 +517,37 @@ impl App {
         let mut text_right = 370.0;
         match &r.lead {
             Lead::Flag(code, hue, selected) => {
-                if *selected { cv.ring(350.0, cy, 23.0, 2.5, [0, 136, 255, 255]); }
+                if *selected { cv.rr(22.0, y + 4.0, 358.0, r.h - 8.0, 22.0, self.secondary_container()); }
                 cv.circle(350.0, cy, 20.0, *hue);
                 text.draw(cv.pm, cv.s, code, 330.0, cy, 40.0, 14.0, 700, [255, 255, 255, 255], Align::Center);
                 text_right = 350.0 - 20.0 - 12.0;
             }
-            Lead::Dot(c) => { cv.circle(350.0, cy, 16.0, alpha(*c, 0.18)); cv.circle(350.0, cy, 6.0, *c); text_right = 350.0 - 16.0 - 12.0; }
+            Lead::Dot(c) => { cv.rr(330.0, cy - 20.0, 40.0, 40.0, 14.0, alpha(*c, 0.16)); cv.circle(350.0, cy, 6.0, *c); text_right = 350.0 - 20.0 - 12.0; }
             Lead::None => {}
         }
         let selected = matches!(&r.lead, Lead::Flag(_, _, true));
-        let tcol = if selected { [0, 136, 255, 255] } else { self.ink() };
+        let tcol = if selected { self.on_secondary_container() } else { self.ink() };
         let (ty, sy) = if r.sub.is_some() { (cy - 11.0, cy + 11.0) } else { (cy, cy) };
         text.draw(cv.pm, cv.s, &r.title, 120.0, ty, text_right - 120.0, 17.0, 600, tcol, Align::Right);
         if let Some(sub) = &r.sub { text.draw(cv.pm, cv.s, sub, 100.0, sy, text_right - 100.0, 13.0, 400, self.ink2(), Align::Right); }
         match &r.trail {
             Trail::Ping(p) => text.draw(cv.pm, cv.s, &format!("{p} ms"), 28.0, cy, 80.0, 15.0, 600, ping_color(*p), Align::Left),
             Trail::Toggle(on) => {
-                let (x, w, h) = (30.0, 51.0, 31.0);
-                let off: Rgba = if self.dark { [120, 120, 128, 90] } else { [120, 120, 128, 80] };
-                cv.rr(x, cy - h * 0.5, w, h, h * 0.5, if *on { [52, 199, 89, 255] } else { off });
-                cv.circle(if *on { x + w - h * 0.5 } else { x + h * 0.5 }, cy, h * 0.5 - 2.0, [255, 255, 255, 255]);
+                let (x, w, h) = (28.0, 52.0, 32.0);
+                if *on {
+                    cv.rr(x, cy - h * 0.5, w, h, h * 0.5, self.primary());
+                    cv.circle(x + w - h * 0.5, cy, 12.0, self.on_primary());
+                } else {
+                    cv.rr(x, cy - h * 0.5, w, h, h * 0.5, self.outline());
+                    cv.rr(x + 2.0, cy - h * 0.5 + 2.0, w - 4.0, h - 4.0, h * 0.5 - 2.0, self.pick([226, 226, 236, 255], [51, 53, 58, 255]));
+                    cv.circle(x + h * 0.5, cy, 8.0, self.outline());
+                }
             }
             Trail::Value(v) => text.draw(cv.pm, cv.s, v, 28.0, cy, 120.0, 15.0, 400, self.ink2(), Align::Left),
             Trail::Chevron => cv.poly(&[(38.0, cy - 7.0), (30.0, cy), (38.0, cy + 7.0)], false, 2.0, alpha(self.ink2(), 0.7)),
             Trail::None => {}
         }
-        if separator { cv.rr(32.0, y + r.h - 0.5, text_right - 32.0, 0.5, 0.0, self.sep()); }
+        if separator && !selected { cv.rr(32.0, y + r.h - 0.5, text_right - 32.0, 0.5, 0.0, alpha(self.sep(), 0.7)); }
     }
 
     // ---------- layer 3: labels over the glass ----------
@@ -558,10 +567,10 @@ impl App {
         if let Some(p) = self.pill {
             let f = frame(p);
             if MIRROR {
-                cv.circle(f.x + 18.0, f.y + 22.0, 4.0, [255, 204, 0, 255]);
+                cv.circle(f.x + 18.0, f.y + 22.0, 4.0, [255, 184, 0, 255]);
                 text.draw(cv.pm, cv.s, "23 days left", f.x + 32.0, f.y + 22.0, f.width - 40.0, 14.0, 600, ink, Align::Left);
             } else {
-                cv.circle(f.x + f.width - 18.0, f.y + 22.0, 4.0, [255, 204, 0, 255]);
+                cv.circle(f.x + f.width - 18.0, f.y + 22.0, 4.0, [255, 184, 0, 255]);
                 text.draw(cv.pm, cv.s, "23 days left", f.x + 8.0, f.y + 22.0, f.width - 34.0, 14.0, 600, ink, Align::Right);
             }
         }
@@ -573,7 +582,7 @@ impl App {
                 Tab::Connect => {
                     let label = match self.conn { Conn::Off => "Connect", Conn::Connecting(_) => "Cancel", Conn::On(_) => "Disconnect" };
                     // Label by contrast: 0.2.6's tinted glass is pale in light mode, so use a dark shade of the tint there.
-                    let tint: Rgba = if matches!(self.conn, Conn::On(_)) { [255, 56, 60, 255] } else { [0, 136, 255, 255] };
+                    let tint: Rgba = if matches!(self.conn, Conn::On(_)) { [56, 106, 32, 255] } else { [65, 95, 145, 255] };
                     let on_tint = if self.dark { [255, 255, 255, 255] } else { mix(tint, [0, 0, 0, 255], 0.62) };
                     text.draw(cv.pm, cv.s, label, f.x, f.y + f.height * 0.5, f.width, 18.0, 700, on_tint, Align::Center);
                 }
@@ -595,10 +604,10 @@ impl App {
         // tab bar: selection capsule (host drawn, never a second glass), icons, names
         let bar = frame(self.tab_bar);
         let tw = bar.width / 4.0;
-        cv.rr(self.sel_x - tw * 0.5 + 2.0, bar.y + 4.0, tw - 4.0, bar.height - 8.0, 27.0, if self.dark { [255, 255, 255, 22] } else { [0, 0, 0, 20] });
+        cv.rr(self.sel_x - tw * 0.5 + 2.0, bar.y + 4.0, tw - 4.0, bar.height - 8.0, 27.0, alpha(self.secondary_container(), 0.95));
         for t in Tab::ALL {
             let cx = self.tab_cx(t);
-            let col = if t == self.tab { [0, 136, 255, 255] } else { ink };
+            let col = if t == self.tab { self.on_secondary_container() } else { self.ink2() };
             tab_icon(&mut cv, t, cx, bar.y + 22.0, col);
             text.draw(cv.pm, cv.s, t.label(), cx - tw * 0.5, bar.y + 46.0, tw, 11.0, 600, col, Align::Center);
         }
