@@ -123,8 +123,8 @@ impl App {
         scene.appearance.transparency = 0.12; // more tint: white label on the primary button needs the contrast
         scene.appearance.adapt_to_content = false; // 0.2.6 has no ink read-back: glass follows the scheme
         let toolbar = scene.add_container(14.0, 0);
-        let more = scene.add(Glass::new(Rect::new(mx(16.0, 44.0), TOOLBAR_Y, 44.0, 44.0)).interactive().container(toolbar));
-        let tab_bar = scene.add(Glass::new(Rect::new((W - BAR_W) * 0.5, BAR_Y, BAR_W, BAR_H)).shape(Shape::Capsule));
+        let more = scene.add(Glass::new(Rect::new(mx(16.0, 44.0), TOOLBAR_Y, 44.0, 44.0)).material(Self::glass()).interactive().container(toolbar));
+        let tab_bar = scene.add(Glass::new(Rect::new((W - BAR_W) * 0.5, BAR_Y, BAR_W, BAR_H)).shape(Shape::Capsule).material(Self::glass()));
         let mut app = Self {
             scene, tab: Tab::Connect, conn: Conn::Off, dark, selected: 0, tools_on: [false, false, true, false],
             scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, more, pill: None, action: None, tab_bar, menu: None, toolbar, content_dirty: true,
@@ -146,7 +146,7 @@ impl App {
     fn sync_glass(&mut self) {
         let want_pill = self.tab == Tab::Connect;
         if want_pill && self.pill.is_none() {
-            self.pill = Some(self.scene.add(Glass::new(Rect::new(mx(W - 16.0 - 132.0, 132.0), TOOLBAR_Y, 132.0, 44.0)).shape(Shape::Capsule).interactive()));
+            self.pill = Some(self.scene.add(Glass::new(Rect::new(mx(W - 16.0 - 132.0, 132.0), TOOLBAR_Y, 132.0, 44.0)).shape(Shape::Capsule).material(Self::glass()).interactive()));
         } else if !want_pill && let Some(p) = self.pill.take() {
             self.scene.remove(p);
         }
@@ -156,13 +156,20 @@ impl App {
                 let r = Self::connect_rect();
                 Some(self.scene.add(Glass::new(r).shape(Shape::Capsule).material(self.connect_material()).interactive()))
             }
-            Tab::Servers => Some(self.scene.add(Glass::new(Self::search_rect()).shape(Shape::Capsule).interactive())),
+            Tab::Servers => Some(self.scene.add(Glass::new(Self::search_rect()).shape(Shape::Capsule).material(Self::glass()).interactive())),
             _ => None,
         };
     }
 
+    /// Strong liquid glass: a wide, steep bevel that visibly bends what is behind it, chromatic split,
+    /// bright specular rim, only a hint of frost so the backdrop stays sharp and readable.
+    fn glass() -> Material {
+        Material { refraction: 1.0, depth: 48.0, dispersion: 0.55, frost: 3.0, splay: 0.5, specular: 0.95, rim: 0.32, rim_shade: 0.12, hairline: 0.2, edge: 0.3,
+                   shadow: liquid_rust::Shadow { offset_y: 10.0, blur: 20.0, opacity: 0.10 }, ..Material::clear() }
+    }
+
     fn connect_material(&self) -> Material {
-        match self.conn { Conn::On(_) => Material::tinted(Color::hex(0x386A20)), _ => Material::tinted(Color::hex(0x415F91)) }
+        match self.conn { Conn::On(_) => Self::glass().tint(Color::hex(0x386A20).with_alpha(0.62)), _ => Self::glass().tint(Color::hex(0x415F91).with_alpha(0.62)) }
     }
 
     // ---------- input ----------
@@ -280,7 +287,7 @@ impl App {
         if self.menu.is_some() { return; }
         let b = self.scene.glass(self.more).map(|g| g.frame).unwrap_or_default();
         let h = MENU_ITEM * MENU_ITEMS.len() as f32 + 16.0;
-        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(34.0)).z(1);
+        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(34.0)).material(Material { frost: 9.0, depth: 40.0, ..Self::glass() }).z(1);
         self.menu = Some(self.scene.morph_from(self.more, panel, Spring::EMERGE));
     }
     pub fn close_menu(&mut self) {
@@ -449,13 +456,21 @@ impl App {
         let subc = if matches!(self.conn, Conn::On(_)) { self.green() } else { self.ink2() };
         text.draw(cv.pm, cv.s, &sub, 0.0, 474.0, W, if matches!(self.conn, Conn::On(_)) { 20.0 } else { 15.0 }, 600, subc, Align::Center);
 
-        // soft M3 tonal colour behind the glass, so it has something to bend and reflect
-        let k = if self.dark { 1.0 } else { 0.85 };
-        cv.glow(60.0, 790.0, 190.0, alpha(self.primary(), 0.70 * k));
-        cv.glow(210.0, 850.0, 150.0, alpha([255, 112, 90, 255], 0.55 * k));
-        cv.glow(345.0, 780.0, 180.0, alpha(self.green(), 0.65 * k));
-        cv.glow(70.0, 95.0, 150.0, alpha(self.primary(), 0.45 * k));
-        cv.glow(345.0, 80.0, 150.0, alpha([255, 184, 0, 255], 0.40 * k));
+        // abstract wallpaper behind the glass: a few crisp rings and discs near the edges, so the bevels visibly bend
+        // them while the labels stay over calm colour
+        let k = if self.dark { 1.0 } else { 0.9 };
+        let (pr, gr, co, ye) = (self.primary(), self.green(), [255u8, 112, 90, 255], [255u8, 184, 0, 255]);
+        cv.glow(60.0, 810.0, 170.0, alpha(pr, 0.45 * k));
+        cv.glow(345.0, 800.0, 170.0, alpha(gr, 0.45 * k));
+        cv.ring(24.0, 815.0, 52.0, 9.0, alpha(pr, 0.9 * k));
+        cv.ring(392.0, 806.0, 46.0, 8.0, alpha(gr, 0.9 * k));
+        cv.circle(56.0, 748.0, 13.0, alpha(ye, 0.9 * k));
+        cv.circle(352.0, 742.0, 10.0, alpha(co, 0.9 * k));
+        cv.glow(60.0, 95.0, 150.0, alpha(ye, 0.35 * k));
+        cv.glow(345.0, 85.0, 150.0, alpha(pr, 0.40 * k));
+        cv.ring(18.0, 120.0, 40.0, 8.0, alpha(co, 0.9 * k));
+        cv.ring(396.0, 60.0, 48.0, 9.0, alpha(ye, 0.9 * k));
+        cv.circle(380.0, 132.0, 10.0, alpha(pr, 0.9 * k));
         self.draw_server_card(cv, text, self.selected);
 
         // stats
