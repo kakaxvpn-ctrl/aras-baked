@@ -87,8 +87,19 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Attach to GitHub release (tags only)
+      - name: Attach to GitHub release (v* tags)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          files: android/app/build/outputs/apk/release/*.apk
+
+      # Pushing to main also publishes the release APK as release "latest" (replaced every time).
+      - name: Publish release APK as "latest" (main)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest build
+          target_commitish: ${{ github.sha }}
+          prerelease: true
           files: android/app/build/outputs/apk/release/*.apk
