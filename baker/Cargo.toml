@@ -1,0 +1,21 @@
+[package]
+name = "aras-demo"
+version = "0.1.0"
+edition = "2024"
+description = "ArasClient beta demo: iPhone-style Liquid Glass (liquid-rust) over a hand-drawn Persian UI. Fake data, no Xray core."
+
+[dependencies]
+liquid-rust = "0.2.6"
+wgpu = "30.0.1"
+pollster = "1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+cosmic-text = "0.14"
+tiny-skia = "0.11"
+winit = { version = "0.30.13", optional = true }
+
+[features]
+window = ["dep:winit"]
+
+[[bin]]
+name = "window"
+required-features = ["window"]

@@ -1,0 +1,83 @@
+# Builds the Android APK (debug + release, both installable) on every push, and optionally re-bakes the frames.
+# Frames are committed in android/app/src/main/assets, so a normal build needs no Rust and no GPU.
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      rebake:
+        description: "Re-render all frames with liquid-rust first (slow, uses a software GPU)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # only used to attach the APK to a release when you push a v* tag
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rebake:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.rebake }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Software Vulkan (llvmpipe) so wgpu has an adapter
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: baker
+      - name: Bake frames
+        working-directory: baker
+        # liquid-rust 0.2.6 declares rustc 1.99; --ignore-rust-version keeps older stable toolchains working.
+        run: cargo run --release --ignore-rust-version --bin bake -- ../android/app/src/main/assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: baked-assets
+          path: android/app/src/main/assets
+          retention-days: 7
+
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Installs the Android SDK command-line tools and accepts the licences, so AGP can fetch platform 34.
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug + release APK
+        working-directory: android
+        run: gradle --no-daemon --stacktrace assembleDebug assembleRelease
+
+      - name: Show APK sizes
+        run: ls -la android/app/build/outputs/apk/*/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aras-baked-apk
+          path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach to GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: android/app/build/outputs/apk/release/*.apk

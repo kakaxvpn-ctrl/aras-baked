@@ -1,0 +1,69 @@
+# One-off: packs everything an OFFLINE machine needs to build this app (Android SDK parts, Gradle 8.9 and every
+# Maven dependency the build uses) into a GitHub Release, so Claude's sandbox (which cannot reach Google/Gradle
+# servers, only github.com) can download it and run `gradle --offline assembleRelease` itself.
+# Run it once from the Actions tab ("Run workflow"). Re-run only if the dependency versions change.
+name: Sandbox kit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GRADLE_USER_HOME: ${{ github.workspace }}/.kit-gradle-home # fresh, so it holds ONLY what this build needs
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Make sure the exact SDK parts exist
+        run: yes | sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Install Gradle 8.9 (plain download, no wrapper)
+        run: |
+          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d "$RUNNER_TEMP"
+
+      - name: Build once to fill the dependency cache
+        working-directory: android
+        run: |
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace assembleDebug assembleRelease
+          # prove it works offline before shipping it
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --offline clean assembleRelease
+
+      - name: Assemble the kit
+        run: |
+          mkdir -p kit/sdk/platforms kit/sdk/build-tools kit/gradle-home/caches
+          cp -r "$ANDROID_HOME/platforms/android-34" kit/sdk/platforms/
+          cp -r "$ANDROID_HOME/build-tools/34.0.0" kit/sdk/build-tools/
+          cp -r "$ANDROID_HOME/licenses" kit/sdk/
+          cp -r "$RUNNER_TEMP/gradle-8.9" kit/
+          cp -r "$GRADLE_USER_HOME/caches/modules-2" kit/gradle-home/caches/
+          cat > kit/USE.md <<'USE'
+          export ANDROID_HOME=$PWD/sdk
+          export GRADLE_USER_HOME=$PWD/gradle-home
+          cd <repo>/android && $OLDPWD/gradle-8.9/bin/gradle --offline assembleRelease
+          USE
+          tar -czf kit.tar.gz kit
+          ls -la kit.tar.gz
+          split -b 1800M -d kit.tar.gz kit.tar.gz.part-
+          rm kit.tar.gz
+          ls -la kit.tar.gz.part-*
+
+      - name: Publish as a release (tag sandbox-kit)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: sandbox-kit
+          name: Offline build kit
+          body: SDK 34 + build-tools 34.0.0 + Gradle 8.9 + Gradle dependency cache. Join the parts with `cat kit.tar.gz.part-* | tar -xz`.
+          files: kit.tar.gz.part-*
