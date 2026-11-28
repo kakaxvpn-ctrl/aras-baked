@@ -120,7 +120,7 @@ impl App {
     pub fn new(dark: bool) -> Self {
         let mut scene = Scene::new();
         scene.appearance.dark = dark;
-        scene.appearance.transparency = 0.8; // more tint: white label on the primary button needs the contrast
+        scene.appearance.transparency = 0.12; // more tint: white label on the primary button needs the contrast
         scene.appearance.adapt_to_content = false; // 0.2.6 has no ink read-back: glass follows the scheme
         let toolbar = scene.add_container(14.0, 0);
         let more = scene.add(Glass::new(Rect::new(mx(16.0, 44.0), TOOLBAR_Y, 44.0, 44.0)).interactive().container(toolbar));
@@ -449,6 +449,13 @@ impl App {
         let subc = if matches!(self.conn, Conn::On(_)) { self.green() } else { self.ink2() };
         text.draw(cv.pm, cv.s, &sub, 0.0, 474.0, W, if matches!(self.conn, Conn::On(_)) { 20.0 } else { 15.0 }, 600, subc, Align::Center);
 
+        // soft M3 tonal colour behind the glass, so it has something to bend and reflect
+        let k = if self.dark { 1.0 } else { 0.85 };
+        cv.glow(60.0, 790.0, 190.0, alpha(self.primary(), 0.70 * k));
+        cv.glow(210.0, 850.0, 150.0, alpha([255, 112, 90, 255], 0.55 * k));
+        cv.glow(345.0, 780.0, 180.0, alpha(self.green(), 0.65 * k));
+        cv.glow(70.0, 95.0, 150.0, alpha(self.primary(), 0.45 * k));
+        cv.glow(345.0, 80.0, 150.0, alpha([255, 184, 0, 255], 0.40 * k));
         self.draw_server_card(cv, text, self.selected);
 
         // stats
