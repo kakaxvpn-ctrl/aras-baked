@@ -433,10 +433,6 @@ impl App {
         cv.glow(380.0, 150.0, 240.0, alpha(self.primary(), 0.30 * k));
         cv.glow(30.0, 790.0, 260.0, alpha(mix(self.primary(), self.green(), self.conn_a), 0.55 * k));
         cv.glow(380.0, 800.0, 260.0, alpha([255, 112, 90, 255], 0.35 * k));
-        // fine dot grid (like a map) under the lower glass: crisp little details for the bevel to bend
-        let dot = alpha(self.primary(), if self.dark { 0.55 } else { 0.40 });
-        let mut gy = 706.0;
-        while gy < H { let f = ((gy - 706.0) / 70.0).clamp(0.0, 1.0); let mut gx = 13.0; while gx < W { cv.circle(gx, gy, 1.6, alpha(dot, f)); gx += 13.0; } gy += 13.0; }
         self.draw_server_card(cv, text, self.selected);
 
         // stats
