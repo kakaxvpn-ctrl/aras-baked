@@ -60,6 +60,14 @@ fn main() {
         app.set_scroll(260.0);
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-5-servers-scrolled.png"));
+        app.set_scroll(0.0);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-5a-servers.png"));
+        app.tap(p(364.0, 89.0));
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-5b-servers-menu.png"));
+        app.tap(p(300.0, 600.0));
+        settle(&mut app);
         app.select_tab(Tab::Settings);
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-6-settings.png"));

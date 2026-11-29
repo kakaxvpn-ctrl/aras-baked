@@ -18,6 +18,9 @@ pub const H: f32 = 874.0;
 const TOOLBAR_Y: f32 = 67.0;
 const BAR_W: f32 = 320.0;
 const BAR_H: f32 = 62.0;
+pub const MENU_W: f32 = 250.0;
+pub const MENU_ITEM: f32 = 48.0;
+pub const MENU_ITEMS: [&str; 5] = ["Add from clipboard", "Scan QR code", "Test server latency", "Sort by ping", "Refresh subscription"];
 const BAR_Y: f32 = H - 25.0 - BAR_H;
 /// Design space is RTL; true mirrors everything for English.
 pub const MIRROR: bool = true;
@@ -96,6 +99,8 @@ pub struct App {
     conn_a: f32,
     sel_x: f32,
     action: Option<GlassId>,
+    more: Option<GlassId>,
+    menu: Option<GlassId>,
     tab_bar: GlassId,
     content_dirty: bool,
 }
@@ -114,7 +119,7 @@ impl App {
         let tab_bar = scene.add(Glass::new(Rect::new((W - BAR_W) * 0.5, BAR_Y, BAR_W, BAR_H)).shape(Shape::Capsule).material(Self::glass()));
         let mut app = Self {
             scene, tab: Tab::Connect, conn: Conn::Off, dark, selected: 0, tools_on: [false, false, true, false],
-            scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, action: None, tab_bar, content_dirty: true,
+            scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, action: None, more: None, menu: None, tab_bar, content_dirty: true,
         };
         app.sync_glass();
         app.sel_x = app.tab_cx(Tab::Connect);
@@ -131,6 +136,11 @@ impl App {
 
     /// Keep the set of glass in the scene in step with the tab. Glass is created and removed, never hidden.
     fn sync_glass(&mut self) {
+        if let Some(m) = self.menu.take() { self.scene.remove(m); }
+        if let Some(m) = self.more.take() { self.scene.remove(m); }
+        if self.tab == Tab::Servers {
+            self.more = Some(self.scene.add(Glass::new(Rect::new(mx(16.0, 44.0), TOOLBAR_Y, 44.0, 44.0)).material(Self::glass()).interactive()));
+        }
         if let Some(a) = self.action.take() { self.scene.remove(a); }
         self.action = match self.tab {
             Tab::Connect => {
@@ -175,7 +185,7 @@ impl App {
 
     /// A tap (down+up) at `p` in points. Returns true if anything reacted.
     pub fn tap(&mut self, p: Vec2) -> bool {
-        let hit = self.scene.pointer_down(p);
+        let hit = if self.menu.is_some() { None } else { self.scene.pointer_down(p) };
         self.scene.pointer_up();
         self.activate(p, hit)
     }
@@ -183,9 +193,15 @@ impl App {
     /// Runs the tap's effect. `hit` is what `scene.pointer_down(p)` returned (windowed hosts call
     /// pointer_down on press for the glass press feedback, and this on release).
     pub fn activate(&mut self, p: Vec2, hit: Option<GlassId>) -> bool {
+        // 1. open menu: any tap closes it
+        if self.menu.is_some() {
+            self.close_menu();
+            return true;
+        }
         // 2. glass
         if let Some(id) = hit {
-            if Some(id) == self.action && self.tab == Tab::Connect { self.on_action(); }
+            if Some(id) == self.more { self.open_menu(); }
+            else if Some(id) == self.action && self.tab == Tab::Connect { self.on_action(); }
             return true;
         }
         // 3. tab bar (not interactive glass: the selection capsule is host drawn)
@@ -252,6 +268,20 @@ impl App {
             ("server_card", [16.0, 520.0, 370.0, 76.0]),
             ("search", [Self::search_rect().x, Self::search_rect().y, Self::search_rect().width, Self::search_rect().height]),
         ]
+    }
+
+    pub fn menu_open(&self) -> bool { self.menu.is_some() }
+
+    pub fn open_menu(&mut self) {
+        let Some(more) = self.more else { return };
+        if self.menu.is_some() { return; }
+        let b = self.scene.glass(more).map(|g| g.frame).unwrap_or_default();
+        let h = MENU_ITEM * MENU_ITEMS.len() as f32 + 16.0;
+        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(34.0)).material(Material { frost: 16.0, depth: 56.0, ..Self::glass() }).z(1);
+        self.menu = Some(self.scene.morph_from(more, panel, Spring::EMERGE));
+    }
+    pub fn close_menu(&mut self) {
+        if let (Some(m), Some(more)) = (self.menu.take(), self.more) { self.scene.shrink_into(m, more, Spring::RECEDE); }
     }
 
     // ---------- time ----------
@@ -382,14 +412,14 @@ impl App {
             // rows ghost out before they reach the tab bar, so labels over the glass stay readable
             let y0 = BAR_Y - 64.0;
             let (c0, c1) = (self.bg_at(y0 + 40.0), self.bg_at(H));
-            cv.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear(c0), alpha(c0, 0.35));
-            cv.rr_vgrad(0.0, y0 + 40.0, W, H - y0 - 40.0, 0.0, alpha(c0, 0.35), alpha(c1, 0.5));
+            cv.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear(c0), alpha(c0, 0.9));
+            cv.rr_vgrad(0.0, y0 + 40.0, W, H - y0 - 40.0, 0.0, alpha(c0, 0.9), alpha(c1, 0.92));
         }
         if self.tab == Tab::Servers {
             let y0 = Self::search_rect().y - 36.0;
             let (c0, c1) = (self.bg_at(y0 + 40.0), self.bg_at(H));
-            cv.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear(c0), alpha(c0, 0.4));
-            cv.rr_vgrad(0.0, y0 + 40.0, W, H - y0 - 40.0, 0.0, alpha(c0, 0.4), alpha(c1, 0.5));
+            cv.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear(c0), alpha(c0, 0.9));
+            cv.rr_vgrad(0.0, y0 + 40.0, W, H - y0 - 40.0, 0.0, alpha(c0, 0.9), alpha(c1, 0.92));
         }
     }
 
@@ -545,6 +575,24 @@ impl App {
         // toolbar
         let title = match self.tab { Tab::Connect => "Aras", Tab::Servers => "Servers", Tab::Settings => "Settings" };
         text.draw(cv.pm, cv.s, title, 100.0, TOOLBAR_Y + 22.0, W - 200.0, 19.0, 700, ink, Align::Center);
+        // the ⋯ button (Servers only) and its menu
+        if self.menu.is_none() && let Some(more) = self.more {
+            let m = frame(more);
+            for i in 0..3 { cv.circle(m.x + 12.0 + 10.0 * i as f32, m.y + 22.0, 2.4, ink); }
+        }
+        if let Some(menu) = self.menu {
+            let f = frame(menu);
+            let full = MENU_ITEM * MENU_ITEMS.len() as f32 + 16.0;
+            let a = ((f.height / full - 0.45) / 0.45).clamp(0.0, 1.0);
+            if a > 0.0 {
+                for (i, label) in MENU_ITEMS.iter().enumerate() {
+                    let cy = f.y + 8.0 + MENU_ITEM * (i as f32 + 0.5);
+                    text.draw(cv.pm, cv.s, label, f.x + 20.0, cy, f.width - 40.0, 17.0, 400, alpha(ink, a), if MIRROR { Align::Left } else { Align::Right });
+                    if i + 1 < MENU_ITEMS.len() { cv.rr(f.x + 20.0, cy + MENU_ITEM * 0.5 - 0.25, f.width - 40.0, 0.5, 0.0, alpha(self.sep(), a)); }
+                }
+            }
+        }
+
         // floating action
         if let Some(a) = self.action {
             let f = frame(a);
