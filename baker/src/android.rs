@@ -21,11 +21,11 @@ struct Host {
     content: Pixmap,
     overlay: Pixmap,
     scale: f32,
-    _window: android_activity::NativeWindow,
+    _window: ndk::native_window::NativeWindow,
 }
 
 impl Host {
-    fn new(window: android_activity::NativeWindow) -> Option<(Self, f32)> {
+    fn new(window: ndk::native_window::NativeWindow) -> Option<(Self, f32)> {
         let (w, h) = (window.width().max(1) as u32, window.height().max(1) as u32);
         // fit the design (402 pt wide) to the screen width; very short screens shrink instead of squashing
         let mut scale = w as f32 / W;
@@ -73,7 +73,7 @@ struct State {
 }
 
 impl State {
-    fn init(&mut self, window: android_activity::NativeWindow) {
+    fn init(&mut self, window: ndk::native_window::NativeWindow) {
         self.host = None;
         let Some((host, h_pt)) = Host::new(window) else {
             log::error!("could not create the GPU surface");

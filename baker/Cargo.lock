@@ -115,6 +115,7 @@ dependencies = [
  "jpeg-encoder",
  "liquid-rust",
  "log",
+ "ndk",
  "pollster",
  "raw-window-handle",
  "resvg",
