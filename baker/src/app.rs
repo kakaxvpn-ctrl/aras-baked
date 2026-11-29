@@ -9,29 +9,23 @@
 
 use crate::canvas::{alpha, mix, Canvas, Rgba};
 use crate::text::{Align, Text};
-use liquid_rust::{Color, ContainerId, Glass, GlassId, Material, Rect, Scene, Shape, Spring, Vec2};
+use liquid_rust::{Color, Glass, GlassId, Material, Rect, Scene, Shape, Spring, Vec2};
 use tiny_skia::Pixmap;
 
 pub const W: f32 = 402.0;
 pub const H: f32 = 874.0;
 
 const TOOLBAR_Y: f32 = 67.0;
-const BAR_W: f32 = 360.0;
+const BAR_W: f32 = 320.0;
 const BAR_H: f32 = 62.0;
 const BAR_Y: f32 = H - 25.0 - BAR_H;
-pub const MENU_W: f32 = 250.0;
-pub const MENU_ITEM: f32 = 48.0;
-pub const MENU_ITEMS: [&str; 5] = ["Add from clipboard", "Scan QR code", "Test server latency", "Sort by ping", "Refresh subscription"];
 /// Design space is RTL; true mirrors everything for English.
 pub const MIRROR: bool = true;
-/// Left edge (pt) of the menu panel once it is open: the baked-frame player keeps its live overlays out of it.
-pub const MENU_LEFT: f32 = if MIRROR { W - 16.0 - MENU_W } else { 16.0 };
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tab { Connect, Servers, Tools, Settings }
+pub enum Tab { Connect, Servers, Settings }
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Connect, Tab::Servers, Tab::Tools, Tab::Settings];
-    fn label(self) -> &'static str { match self { Tab::Connect => "Connect", Tab::Servers => "Servers", Tab::Tools => "Tools", Tab::Settings => "Settings" } }
+    pub const ALL: [Tab; 3] = [Tab::Connect, Tab::Servers, Tab::Settings];
+    fn label(self) -> &'static str { match self { Tab::Connect => "Connect", Tab::Servers => "Servers", Tab::Settings => "Settings" } }
     fn index(self) -> usize { Self::ALL.iter().position(|t| *t == self).unwrap() }
 }
 
@@ -78,7 +72,7 @@ impl Act {
     }
 }
 
-enum Lead { None, Flag(&'static str, Rgba, bool), Dot(Rgba) }
+enum Lead { Flag(&'static str, Rgba, bool), Icon(&'static str, Rgba) }
 enum Trail { None, Ping(u32), Toggle(bool), Value(String), Chevron }
 struct Row { title: String, sub: Option<String>, lead: Lead, trail: Trail, act: Act, h: f32 }
 struct Section { header: &'static str, rows: Vec<Row> }
@@ -101,13 +95,8 @@ pub struct App {
     time: f32,
     conn_a: f32,
     sel_x: f32,
-    more: GlassId,
-    pill: Option<GlassId>,
     action: Option<GlassId>,
     tab_bar: GlassId,
-    menu: Option<GlassId>,
-    #[allow(dead_code)]
-    toolbar: ContainerId,
     content_dirty: bool,
 }
 
@@ -122,12 +111,10 @@ impl App {
         scene.appearance.dark = dark;
         scene.appearance.transparency = 0.12; // more tint: white label on the primary button needs the contrast
         scene.appearance.adapt_to_content = false; // 0.2.6 has no ink read-back: glass follows the scheme
-        let toolbar = scene.add_container(14.0, 0);
-        let more = scene.add(Glass::new(Rect::new(mx(16.0, 44.0), TOOLBAR_Y, 44.0, 44.0)).material(Self::glass()).interactive().container(toolbar));
         let tab_bar = scene.add(Glass::new(Rect::new((W - BAR_W) * 0.5, BAR_Y, BAR_W, BAR_H)).shape(Shape::Capsule).material(Self::glass()));
         let mut app = Self {
             scene, tab: Tab::Connect, conn: Conn::Off, dark, selected: 0, tools_on: [false, false, true, false],
-            scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, more, pill: None, action: None, tab_bar, menu: None, toolbar, content_dirty: true,
+            scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, action: None, tab_bar, content_dirty: true,
         };
         app.sync_glass();
         app.sel_x = app.tab_cx(Tab::Connect);
@@ -137,19 +124,13 @@ impl App {
     // ---------- geometry ----------
     fn tab_cx(&self, t: Tab) -> f32 {
         let left = (W - BAR_W) * 0.5;
-        if MIRROR { left + (t.index() as f32 + 0.5) * (BAR_W / 4.0) } else { left + BAR_W - (t.index() as f32 + 0.5) * (BAR_W / 4.0) }
+        if MIRROR { left + (t.index() as f32 + 0.5) * (BAR_W / 3.0) } else { left + BAR_W - (t.index() as f32 + 0.5) * (BAR_W / 3.0) }
     }
     fn connect_rect() -> Rect { Rect::new((W - 320.0) * 0.5, BAR_Y - 14.0 - 56.0, 320.0, 56.0) }
     fn search_rect() -> Rect { Rect::new((W - 360.0) * 0.5, BAR_Y - 12.0 - 52.0, 360.0, 52.0) }
 
     /// Keep the set of glass in the scene in step with the tab. Glass is created and removed, never hidden.
     fn sync_glass(&mut self) {
-        let want_pill = self.tab == Tab::Connect;
-        if want_pill && self.pill.is_none() {
-            self.pill = Some(self.scene.add(Glass::new(Rect::new(mx(W - 16.0 - 132.0, 132.0), TOOLBAR_Y, 132.0, 44.0)).shape(Shape::Capsule).material(Self::glass()).interactive()));
-        } else if !want_pill && let Some(p) = self.pill.take() {
-            self.scene.remove(p);
-        }
         if let Some(a) = self.action.take() { self.scene.remove(a); }
         self.action = match self.tab {
             Tab::Connect => {
@@ -186,7 +167,6 @@ impl App {
     }
     pub fn select_tab(&mut self, t: Tab) {
         if self.tab == t { return; }
-        self.close_menu();
         self.tab = t;
         self.scroll = 0.0;
         self.content_dirty = true;
@@ -195,7 +175,7 @@ impl App {
 
     /// A tap (down+up) at `p` in points. Returns true if anything reacted.
     pub fn tap(&mut self, p: Vec2) -> bool {
-        let hit = if self.menu.is_some() { None } else { self.scene.pointer_down(p) };
+        let hit = self.scene.pointer_down(p);
         self.scene.pointer_up();
         self.activate(p, hit)
     }
@@ -203,22 +183,16 @@ impl App {
     /// Runs the tap's effect. `hit` is what `scene.pointer_down(p)` returned (windowed hosts call
     /// pointer_down on press for the glass press feedback, and this on release).
     pub fn activate(&mut self, p: Vec2, hit: Option<GlassId>) -> bool {
-        // 1. open menu: any tap closes it
-        if self.menu.is_some() {
-            self.close_menu();
-            return true;
-        }
         // 2. glass
         if let Some(id) = hit {
-            if id == self.more { self.open_menu(); }
-            else if Some(id) == self.action && self.tab == Tab::Connect { self.on_action(); }
+            if Some(id) == self.action && self.tab == Tab::Connect { self.on_action(); }
             return true;
         }
         // 3. tab bar (not interactive glass: the selection capsule is host drawn)
         let bar = self.scene.current_frame(self.tab_bar).unwrap_or_default();
         if p.y >= bar.y && p.y <= bar.y + bar.height && p.x >= bar.x && p.x <= bar.x + bar.width {
             let d = if MIRROR { p.x - bar.x } else { bar.x + bar.width - p.x };
-            let i = ((d / (bar.width / 4.0)) as usize).min(3);
+            let i = ((d / (bar.width / 3.0)) as usize).min(2);
             self.select_tab(Tab::ALL[i]);
             return true;
         }
@@ -273,25 +247,11 @@ impl App {
     pub fn hit_rects() -> Vec<(&'static str, [f32; 4])> {
         let c = Self::connect_rect();
         vec![
-            ("more", [mx(16.0, 44.0), TOOLBAR_Y, 44.0, 44.0]),
             ("connect", [c.x, c.y, c.width, c.height]),
             ("tabbar", [(W - BAR_W) * 0.5, BAR_Y, BAR_W, BAR_H]),
             ("server_card", [16.0, 520.0, 370.0, 76.0]),
             ("search", [Self::search_rect().x, Self::search_rect().y, Self::search_rect().width, Self::search_rect().height]),
         ]
-    }
-
-    pub fn menu_open(&self) -> bool { self.menu.is_some() }
-
-    pub fn open_menu(&mut self) {
-        if self.menu.is_some() { return; }
-        let b = self.scene.glass(self.more).map(|g| g.frame).unwrap_or_default();
-        let h = MENU_ITEM * MENU_ITEMS.len() as f32 + 16.0;
-        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(34.0)).material(Material { frost: 9.0, depth: 56.0, ..Self::glass() }).z(1);
-        self.menu = Some(self.scene.morph_from(self.more, panel, Spring::EMERGE));
-    }
-    pub fn close_menu(&mut self) {
-        if let Some(m) = self.menu.take() { self.scene.shrink_into(m, self.more, Spring::RECEDE); }
     }
 
     // ---------- time ----------
@@ -332,22 +292,24 @@ impl App {
                 let row = |i: usize| { let s = &SERVERS[i]; Row { title: s.name.into(), sub: Some(s.proto.into()), lead: Lead::Flag(s.code, s.hue, i == self.selected && !self.hide_selection), trail: Trail::Ping(s.ping), act: Act::Select(i), h: 64.0 } };
                 vec![Section { header: "Suggested", rows: (0..4).map(row).collect() }, Section { header: "All servers", rows: (4..12).map(row).collect() }]
             }
-            Tab::Tools => vec![Section {
-                header: "Helper cores",
-                rows: TOOLS.iter().enumerate().map(|(i, (n, d))| Row { title: (*n).into(), sub: Some((*d).into()), lead: Lead::Dot([[0, 136, 255, 255], [175, 82, 222, 255], [255, 149, 0, 255], [52, 199, 89, 255]][i]), trail: Trail::Toggle(self.tools_on[i]), act: Act::Tool(i), h: 64.0 }).collect(),
-            }],
-            Tab::Settings => vec![
-                Section { header: "Appearance", rows: vec![
-                    Row { title: "Dark mode".into(), sub: None, lead: Lead::None, trail: Trail::Toggle(self.dark), act: Act::Dark, h: 52.0 },
-                    Row { title: "Reduce transparency".into(), sub: Some("Glass becomes more opaque".into()), lead: Lead::None, trail: Trail::Toggle(self.scene.appearance.reduce_transparency), act: Act::ReduceTransparency, h: 60.0 },
-                    Row { title: "Reduce motion".into(), sub: Some("No springs or stretching".into()), lead: Lead::None, trail: Trail::Toggle(self.scene.appearance.reduce_motion), act: Act::ReduceMotion, h: 60.0 },
-                ] },
-                Section { header: "About", rows: vec![
-                    Row { title: "Version".into(), sub: None, lead: Lead::None, trail: Trail::Value("0.1.0 beta".to_string()), act: Act::None, h: 52.0 },
-                    Row { title: "Subscription".into(), sub: None, lead: Lead::None, trail: Trail::Value("23 days".to_string()), act: Act::None, h: 52.0 },
-                    Row { title: "Xray core".into(), sub: None, lead: Lead::None, trail: Trail::Chevron, act: Act::None, h: 52.0 },
-                ] },
-            ],
+            Tab::Settings => {
+                let ic = |n: &'static str, c: Rgba| Lead::Icon(n, c);
+                let (blue, purple, orange, green, teal) = ([0, 122, 255, 255], [175, 82, 222, 255], [255, 149, 0, 255], [52, 199, 89, 255], [0, 150, 160, 255]);
+                let tool_icons = ["shield-checkmark-outline", "git-network-outline", "flash-outline", "swap-horizontal-outline"];
+                vec![
+                    Section { header: "Helper cores", rows: TOOLS.iter().enumerate().map(|(i, (n, d))| Row { title: (*n).into(), sub: Some((*d).into()), lead: ic(tool_icons[i], [blue, purple, orange, green][i]), trail: Trail::Toggle(self.tools_on[i]), act: Act::Tool(i), h: 64.0 }).collect() },
+                    Section { header: "Appearance", rows: vec![
+                        Row { title: "Dark mode".into(), sub: None, lead: ic("moon-outline", purple), trail: Trail::Toggle(self.dark), act: Act::Dark, h: 56.0 },
+                        Row { title: "Reduce transparency".into(), sub: Some("Glass becomes more opaque".into()), lead: ic("contrast-outline", blue), trail: Trail::Toggle(self.scene.appearance.reduce_transparency), act: Act::ReduceTransparency, h: 64.0 },
+                        Row { title: "Reduce motion".into(), sub: Some("No springs or stretching".into()), lead: ic("speedometer-outline", orange), trail: Trail::Toggle(self.scene.appearance.reduce_motion), act: Act::ReduceMotion, h: 64.0 },
+                    ] },
+                    Section { header: "About", rows: vec![
+                        Row { title: "Version".into(), sub: None, lead: ic("information-circle-outline", blue), trail: Trail::Value("0.1.0 beta".to_string()), act: Act::None, h: 56.0 },
+                        Row { title: "Subscription".into(), sub: None, lead: ic("time-outline", teal), trail: Trail::Value("23 days left".to_string()), act: Act::None, h: 56.0 },
+                        Row { title: "Xray core".into(), sub: None, lead: ic("hardware-chip-outline", green), trail: Trail::Chevron, act: Act::None, h: 56.0 },
+                    ] },
+                ]
+            }
             Tab::Connect => vec![],
         }
     }
@@ -399,6 +361,11 @@ impl App {
             _ => {
                 self.content_lists(&mut cv, text);
                 self.scroll_edge(&mut cv);
+                // soft colour under the floating glass, so it has something to bend and tint
+                cv.glow(40.0, 820.0, 240.0, alpha(self.primary(), 0.34));
+                cv.glow(370.0, 835.0, 240.0, alpha([255, 112, 90, 255], 0.24));
+                cv.glow(200.0, 870.0, 200.0, alpha(self.green(), 0.22));
+                cv.glow(360.0, 50.0, 200.0, alpha([255, 184, 0, 255], 0.14));
             }
         }
     }
@@ -411,6 +378,13 @@ impl App {
         let top0 = self.bg_at(0.0);
         cv.rr_vgrad(0.0, 0.0, W, 96.0, 0.0, top0, top);
         cv.rr_vgrad(0.0, 96.0, W, 44.0, 0.0, top, clear(top));
+        if self.tab != Tab::Servers {
+            // rows ghost out before they reach the tab bar, so labels over the glass stay readable
+            let y0 = BAR_Y - 64.0;
+            let (c0, c1) = (self.bg_at(y0 + 40.0), self.bg_at(H));
+            cv.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear(c0), alpha(c0, 0.92));
+            cv.rr_vgrad(0.0, y0 + 40.0, W, H - y0 - 40.0, 0.0, alpha(c0, 0.92), c1);
+        }
         if self.tab == Tab::Servers {
             let y0 = Self::search_rect().y - 36.0;
             let (c0, c1) = (self.bg_at(y0 + 40.0), self.bg_at(H));
@@ -442,10 +416,7 @@ impl App {
         }
         cv.rr(cx - 104.0, cy - 104.0, 208.0, 208.0, r + 20.0, alpha(self.conn_container(), 0.55));
         cv.rr(cx - 84.0, cy - 84.0, 168.0, 168.0, r, self.conn_container());
-        let white = self.on_conn_container();
-        let pts: Vec<(f32, f32)> = (0..=48).map(|i| { let a = (42.0 + 276.0 * i as f32 / 48.0).to_radians(); (cx + 30.0 * a.sin(), cy - 30.0 * a.cos()) }).collect();
-        cv.poly(&pts, false, 6.0, white);
-        cv.poly(&[(cx, cy - 40.0), (cx, cy - 6.0)], false, 6.0, white);
+        cv.icon("power-outline", cx, cy, 84.0, self.on_conn_container());
 
         let (title, sub) = match self.conn {
             Conn::Off => ("Not connected".to_string(), "Your traffic isn't protected yet".to_string()),
@@ -456,21 +427,12 @@ impl App {
         let subc = if matches!(self.conn, Conn::On(_)) { self.green() } else { self.ink2() };
         text.draw(cv.pm, cv.s, &sub, 0.0, 474.0, W, if matches!(self.conn, Conn::On(_)) { 20.0 } else { 15.0 }, 600, subc, Align::Center);
 
-        // abstract wallpaper behind the glass: a few crisp rings and discs near the edges, so the bevels visibly bend
-        // them while the labels stay over calm colour
-        let k = if self.dark { 1.0 } else { 0.9 };
-        let (pr, gr, co, ye) = (self.primary(), self.green(), [255u8, 112, 90, 255], [255u8, 184, 0, 255]);
-        cv.glow(60.0, 810.0, 170.0, alpha(pr, 0.45 * k));
-        cv.glow(345.0, 800.0, 170.0, alpha(gr, 0.45 * k));
-        cv.ring(24.0, 815.0, 52.0, 9.0, alpha(pr, 0.9 * k));
-        cv.ring(392.0, 806.0, 46.0, 8.0, alpha(gr, 0.9 * k));
-        cv.circle(56.0, 748.0, 13.0, alpha(ye, 0.9 * k));
-        cv.circle(352.0, 742.0, 10.0, alpha(co, 0.9 * k));
-        cv.glow(60.0, 95.0, 150.0, alpha(ye, 0.35 * k));
-        cv.glow(345.0, 85.0, 150.0, alpha(pr, 0.40 * k));
-        cv.ring(18.0, 120.0, 40.0, 8.0, alpha(co, 0.9 * k));
-        cv.ring(396.0, 60.0, 48.0, 9.0, alpha(ye, 0.9 * k));
-        cv.circle(380.0, 132.0, 10.0, alpha(pr, 0.9 * k));
+        // a soft, natural colour wash (no hard shapes): warm light top-left, cool light bottom-right, green when connected
+        let k = if self.dark { 0.55 } else { 0.55 };
+        cv.glow(40.0, 60.0, 260.0, alpha([255, 184, 0, 255], 0.22 * k));
+        cv.glow(380.0, 150.0, 240.0, alpha(self.primary(), 0.30 * k));
+        cv.glow(30.0, 790.0, 260.0, alpha(mix(self.primary(), self.green(), self.conn_a), 0.55 * k));
+        cv.glow(380.0, 800.0, 260.0, alpha([255, 112, 90, 255], 0.35 * k));
         self.draw_server_card(cv, text, self.selected);
 
         // stats
@@ -479,14 +441,12 @@ impl App {
         let ul = on.map_or("0".to_string(), |t| format!("{:.1}", 1.8 + 0.6 * (t * 1.3).cos()));
         for (i, (label, val, col)) in [("Download", dl, self.primary()), ("Upload", ul, self.green())].into_iter().enumerate() {
             let x = if i == 0 { 209.0 } else { 16.0 };
-            cv.rr(x, 612.0, 177.0, 84.0, 24.0, self.card());
-            cv.rr(x + 177.0 - 46.0, 612.0 + 14.0, 32.0, 32.0, 12.0, alpha(col, 0.18));
-            let (ax, ay) = (x + 177.0 - 30.0, 612.0 + 30.0);
-            let d = if i == 0 { 1.0 } else { -1.0 };
-            cv.poly(&[(ax, ay - 5.0 * d), (ax, ay + 5.0 * d), (ax - 4.0, ay + 1.0 * d)], false, 2.0, col);
-            cv.poly(&[(ax, ay + 5.0 * d), (ax + 4.0, ay + 1.0 * d)], false, 2.0, col);
-            text.draw(cv.pm, cv.s, label, x + 16.0, 612.0 + 30.0, 110.0, 14.0, 400, self.ink2(), Align::Right);
-            if !(self.bake && on.is_some()) { text.draw(cv.pm, cv.s, &format!("{val} MB/s"), x + 8.0, 612.0 + 62.0, 161.0, 20.0, 600, self.ink(), Align::Right); }
+            let (cx, top) = (x + 177.0 * 0.5, 604.0);
+            cv.rr(x, top, 177.0, 96.0, 24.0, self.card());
+            cv.rr(cx - 14.0, top + 10.0, 28.0, 28.0, 10.0, alpha(col, 0.18));
+            cv.icon(if i == 0 { "arrow-down" } else { "arrow-up" }, cx, top + 24.0, 16.0, col);
+            if !(self.bake && on.is_some()) { text.draw(cv.pm, cv.s, &format!("{val} MB/s"), x, top + 56.0, 177.0, 20.0, 600, self.ink(), Align::Center); }
+            text.draw(cv.pm, cv.s, label, x, top + 79.0, 177.0, 13.0, 400, self.ink2(), Align::Center);
         }
     }
 
@@ -498,8 +458,8 @@ impl App {
         text.draw(cv.pm, cv.s, s.code, 328.0, 558.0, 44.0, 15.0, 700, [255, 255, 255, 255], Align::Center);
         text.draw(cv.pm, cv.s, s.name, 120.0, 546.0, 198.0, 17.0, 600, self.ink(), Align::Right);
         text.draw(cv.pm, cv.s, s.proto, 120.0, 570.0, 198.0, 13.0, 400, self.ink2(), Align::Right);
-        cv.poly(&[(38.0, 549.0), (32.0, 558.0), (38.0, 567.0)], false, 2.0, alpha(self.ink2(), 0.7));
-        text.draw(cv.pm, cv.s, &format!("{} ms", s.ping), 48.0, 558.0, 70.0, 15.0, 600, ping_color(s.ping), Align::Left);
+        cv.icon("chevron-forward", 36.0, 558.0, 18.0, alpha(self.ink2(), 0.8));
+        text.draw(cv.pm, cv.s, &format!("{} ms", s.ping), 54.0, 558.0, 70.0, 15.0, 600, ping_color(s.ping), Align::Left);
     }
 
     /// Sprite for a baked-frame player: just the server card for server `idx`, on a transparent pixmap.
@@ -536,7 +496,7 @@ impl App {
 
     fn draw_row(&self, cv: &mut Canvas, text: &mut Text, r: &Row, y: f32, separator: bool) {
         let cy = y + r.h * 0.5;
-        let mut text_right = 370.0;
+        let mut text_right;
         match &r.lead {
             Lead::Flag(code, hue, selected) => {
                 if *selected { cv.rr(22.0, y + 4.0, 358.0, r.h - 8.0, 22.0, self.secondary_container()); }
@@ -544,8 +504,11 @@ impl App {
                 text.draw(cv.pm, cv.s, code, 330.0, cy, 40.0, 14.0, 700, [255, 255, 255, 255], Align::Center);
                 text_right = 350.0 - 20.0 - 12.0;
             }
-            Lead::Dot(c) => { cv.rr(330.0, cy - 20.0, 40.0, 40.0, 14.0, alpha(*c, 0.16)); cv.circle(350.0, cy, 6.0, *c); text_right = 350.0 - 20.0 - 12.0; }
-            Lead::None => {}
+            Lead::Icon(name, c) => {
+                cv.rr(330.0, cy - 20.0, 40.0, 40.0, 14.0, alpha(*c, if self.dark { 0.22 } else { 0.14 }));
+                cv.icon(name, 350.0, cy, 24.0, if self.dark { mix(*c, [255, 255, 255, 255], 0.35) } else { mix(*c, [0, 0, 0, 255], 0.15) });
+                text_right = 350.0 - 20.0 - 12.0;
+            }
         }
         let selected = matches!(&r.lead, Lead::Flag(_, _, true));
         let tcol = if selected { self.on_secondary_container() } else { self.ink() };
@@ -566,7 +529,7 @@ impl App {
                 }
             }
             Trail::Value(v) => text.draw(cv.pm, cv.s, v, 28.0, cy, 120.0, 15.0, 400, self.ink2(), Align::Left),
-            Trail::Chevron => cv.poly(&[(38.0, cy - 7.0), (30.0, cy), (38.0, cy + 7.0)], false, 2.0, alpha(self.ink2(), 0.7)),
+            Trail::Chevron => cv.icon("chevron-forward", 38.0, cy, 18.0, alpha(self.ink2(), 0.8)),
             Trail::None => {}
         }
         if separator && !selected { cv.rr(32.0, y + r.h - 0.5, text_right - 32.0, 0.5, 0.0, alpha(self.sep(), 0.7)); }
@@ -580,23 +543,8 @@ impl App {
         let frame = |id: GlassId| self.scene.current_frame(id).unwrap_or_default();
 
         // toolbar
-        let title = match self.tab { Tab::Connect => "Aras", Tab::Servers => "Servers", Tab::Tools => "Tools", Tab::Settings => "Settings" };
+        let title = match self.tab { Tab::Connect => "Aras", Tab::Servers => "Servers", Tab::Settings => "Settings" };
         text.draw(cv.pm, cv.s, title, 100.0, TOOLBAR_Y + 22.0, W - 200.0, 19.0, 700, ink, Align::Center);
-        if self.menu.is_none() {
-            let m = frame(self.more);
-            for i in 0..3 { cv.circle(m.x + 12.0 + 10.0 * i as f32 + 0.0, m.y + 22.0, 2.4, ink); }
-        }
-        if let Some(p) = self.pill {
-            let f = frame(p);
-            if MIRROR {
-                cv.circle(f.x + 18.0, f.y + 22.0, 4.0, [255, 184, 0, 255]);
-                text.draw(cv.pm, cv.s, "23 days left", f.x + 32.0, f.y + 22.0, f.width - 40.0, 14.0, 600, ink, Align::Left);
-            } else {
-                cv.circle(f.x + f.width - 18.0, f.y + 22.0, 4.0, [255, 184, 0, 255]);
-                text.draw(cv.pm, cv.s, "23 days left", f.x + 8.0, f.y + 22.0, f.width - 34.0, 14.0, 600, ink, Align::Right);
-            }
-        }
-
         // floating action
         if let Some(a) = self.action {
             let f = frame(a);
@@ -611,8 +559,7 @@ impl App {
                 Tab::Servers => {
                     let iy = f.y + f.height * 0.5;
                     let ix = if MIRROR { f.x + 28.0 } else { f.x + f.width - 28.0 };
-                    cv.ring(ix - 1.0, iy - 1.0, 7.0, 2.0, self.ink2());
-                    cv.poly(&[(ix + 4.0, iy + 4.0), (ix + 9.0, iy + 9.0)], false, 2.0, self.ink2());
+                    crate::icons::draw_px(cv.pm, "search-outline", ix * cv.s, iy * cv.s, 22.0 * cv.s, self.ink2());
                     if MIRROR {
                         text.draw(cv.pm, cv.s, "Search servers", f.x + 50.0, iy, f.width - 70.0, 17.0, 400, self.ink2(), Align::Left);
                     } else {
@@ -625,61 +572,24 @@ impl App {
 
         // tab bar: selection capsule (host drawn, never a second glass), icons, names
         let bar = frame(self.tab_bar);
-        let tw = bar.width / 4.0;
+        let tw = bar.width / 3.0;
         cv.rr(self.sel_x - tw * 0.5 + 2.0, bar.y + 4.0, tw - 4.0, bar.height - 8.0, 27.0, alpha(self.secondary_container(), 0.95));
         for t in Tab::ALL {
             let cx = self.tab_cx(t);
             let col = if t == self.tab { self.on_secondary_container() } else { self.ink2() };
-            tab_icon(&mut cv, t, cx, bar.y + 22.0, col);
+            tab_icon(&mut cv, t, cx, bar.y + 22.0, col, t == self.tab);
             text.draw(cv.pm, cv.s, t.label(), cx - tw * 0.5, bar.y + 46.0, tw, 11.0, 600, col, Align::Center);
-        }
-
-        // menu items
-        if let Some(menu) = self.menu {
-            let f = frame(menu);
-            let full = MENU_ITEM * MENU_ITEMS.len() as f32 + 16.0;
-            let a = ((f.height / full - 0.45) / 0.45).clamp(0.0, 1.0);
-            if a > 0.0 {
-                for (i, label) in MENU_ITEMS.iter().enumerate() {
-                    let cy = f.y + 8.0 + MENU_ITEM * (i as f32 + 0.5);
-                    text.draw(cv.pm, cv.s, label, f.x + 20.0, cy, f.width - 40.0, 17.0, 400, alpha(ink, a), if MIRROR { Align::Left } else { Align::Right });
-                    if i + 1 < MENU_ITEMS.len() { cv.rr(f.x + 20.0, cy + MENU_ITEM * 0.5 - 0.25, f.width - 40.0, 0.5, 0.0, alpha(self.sep(), a)); }
-                }
-            }
         }
     }
 }
 
 fn ping_color(p: u32) -> Rgba { if p < 80 { [52, 199, 89, 255] } else if p < 150 { [255, 149, 0, 255] } else { [255, 59, 48, 255] } }
 
-fn tab_icon(cv: &mut Canvas, t: Tab, cx: f32, cy: f32, c: Rgba) {
-    let w = 1.9;
-    match t {
-        Tab::Connect => {
-            let pts: Vec<(f32, f32)> = (0..=24).map(|i| { let a = (45.0 + 270.0 * i as f32 / 24.0).to_radians(); (cx + 8.0 * a.sin(), cy - 8.0 * a.cos() + 1.0) }).collect();
-            cv.poly(&pts, false, w, c);
-            cv.poly(&[(cx, cy - 10.0), (cx, cy - 1.0)], false, w, c);
-        }
-        Tab::Servers => {
-            cv.ring(cx, cy, 9.5, w, c);
-            let el: Vec<(f32, f32)> = (0..=36).map(|i| { let a = i as f32 / 36.0 * std::f32::consts::TAU; (cx + 4.2 * a.cos(), cy + 9.5 * a.sin()) }).collect();
-            cv.poly(&el, true, w * 0.8, c);
-            cv.poly(&[(cx - 9.5, cy), (cx + 9.5, cy)], false, w * 0.8, c);
-        }
-        Tab::Tools => {
-            for (i, (k, y)) in [(0.3, -6.0), (0.7, 0.0), (0.45, 6.0)].into_iter().enumerate() {
-                let _ = i;
-                cv.poly(&[(cx - 10.0, cy + y), (cx + 10.0, cy + y)], false, w, c);
-                cv.circle(cx - 10.0 + 20.0 * k, cy + y, 3.2, c);
-            }
-        }
-        Tab::Settings => {
-            cv.ring(cx, cy, 3.6, w, c);
-            cv.ring(cx, cy, 8.0, w, c);
-            for i in 0..8 {
-                let a = (i as f32 * 45.0).to_radians();
-                cv.poly(&[(cx + 9.5 * a.cos(), cy + 9.5 * a.sin()), (cx + 12.0 * a.cos(), cy + 12.0 * a.sin())], false, w, c);
-            }
-        }
-    }
+fn tab_icon(cv: &mut Canvas, t: Tab, cx: f32, cy: f32, c: Rgba, active: bool) {
+    let name = match (t, active) {
+        (Tab::Connect, false) => "power-outline", (Tab::Connect, true) => "power",
+        (Tab::Servers, false) => "globe-outline", (Tab::Servers, true) => "globe",
+        (Tab::Settings, false) => "settings-outline", (Tab::Settings, true) => "settings",
+    };
+    crate::icons::draw_px(cv.pm, name, cx * cv.s, cy * cv.s, 26.0 * cv.s, c);
 }

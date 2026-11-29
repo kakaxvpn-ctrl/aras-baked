@@ -55,40 +55,20 @@ fn main() {
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-3-connected.png"));
 
-        // menu
-        app.tap(p(364.0, 89.0));
-        settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-4-menu.png"));
-        app.tap(p(300.0, 600.0));
-        settle(&mut app);
-
         // servers, scrolled so rows pass under the glass
         app.select_tab(Tab::Servers);
         app.set_scroll(260.0);
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-5-servers-scrolled.png"));
-        app.select_tab(Tab::Tools);
-        settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-6-tools.png"));
         app.select_tab(Tab::Settings);
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-7-settings.png"));
+        save(rig.frame(&mut app), &format!("{tag}-6-settings.png"));
+        app.set_scroll(400.0);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-7-settings-scrolled.png"));
     }
 
     if frames {
-        // menu morph, 60 fps, light
-        let mut app = App::new(false);
-        settle(&mut app);
-        let dir = out.join("seq-menu");
-        std::fs::create_dir_all(&dir).unwrap();
-        app.tap(p(364.0, 89.0));
-        let mut n = 0;
-        for i in 0..90 {
-            if i == 60 { app.tap(p(300.0, 600.0)); }
-            app.update(1.0 / 60.0);
-            rig.frame(&mut app).save(dir.join(format!("{n:04}.png"))).unwrap();
-            n += 1;
-        }
         // connect flow, dark
         let mut app = App::new(true);
         settle(&mut app);
