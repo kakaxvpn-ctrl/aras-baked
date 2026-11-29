@@ -277,7 +277,7 @@ impl App {
         if self.menu.is_some() { return; }
         let b = self.scene.glass(more).map(|g| g.frame).unwrap_or_default();
         let h = MENU_ITEM * MENU_ITEMS.len() as f32 + 16.0;
-        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(34.0)).material(Material { frost: 16.0, depth: 56.0, ..Self::glass() }).z(1);
+        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(34.0)).material(Material { frost: 6.0, depth: 64.0, specular: 0.95, rim: 0.2, shadow: liquid_rust::Shadow { offset_y: 14.0, blur: 34.0, opacity: 0.22 }, tint: Some(Color::hex(0x415F91).with_alpha(if self.dark { 0.0 } else { 0.10 })), ..Self::glass() }).z(1);
         self.menu = Some(self.scene.morph_from(more, panel, Spring::EMERGE));
     }
     pub fn close_menu(&mut self) {
@@ -396,6 +396,11 @@ impl App {
                 cv.glow(370.0, 835.0, 240.0, alpha([255, 112, 90, 255], 0.24));
                 cv.glow(200.0, 870.0, 200.0, alpha(self.green(), 0.22));
                 cv.glow(360.0, 50.0, 200.0, alpha([255, 184, 0, 255], 0.14));
+                if self.tab == Tab::Servers {
+                    // colour right behind the ⋯ button, so its glass has something to bend
+                    cv.glow(24.0, 89.0, 90.0, alpha(self.primary(), 0.50));
+                    cv.glow(56.0, 112.0, 60.0, alpha([255, 112, 90, 255], 0.40));
+                }
             }
         }
     }
