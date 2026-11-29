@@ -1,0 +1,61 @@
+name: Build live APK
+# The live Rust renderer (no baked frames): cargo-ndk builds libaras_demo.so, Gradle only packages it.
+on:
+  push:
+    branches: [m3-ui]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: baker
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build libaras_demo.so (arm64-v8a)
+        working-directory: baker
+        run: |
+          echo "NDK: $ANDROID_NDK_HOME"
+          cargo ndk -t arm64-v8a -o ../android-live/app/src/main/jniLibs build --release --lib --ignore-rust-version
+          ls -la ../android-live/app/src/main/jniLibs/arm64-v8a
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Package APK
+        working-directory: android-live
+        run: gradle --no-daemon --stacktrace assembleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aras-live-apk
+          path: android-live/app/build/outputs/apk/release/*.apk
+
+      - name: Publish release "live-latest"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: live-latest
+          name: Live build (Rust renderer, no Bake)
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          files: android-live/app/build/outputs/apk/release/*.apk

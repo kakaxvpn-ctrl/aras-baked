@@ -13,7 +13,12 @@ use liquid_rust::{Color, Glass, GlassId, Material, Rect, Scene, Shape, Spring, V
 use tiny_skia::Pixmap;
 
 pub const W: f32 = 402.0;
+/// Design height of the screen in points. 874 is the reference iPhone; the Android host sets the real one
+/// (call [`set_h`] before `App::new`) so the tab bar always sits at the bottom of any phone.
 pub const H: f32 = 874.0;
+static H_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x445a_8000); // 874.0
+pub fn h() -> f32 { f32::from_bits(H_BITS.load(std::sync::atomic::Ordering::Relaxed)) }
+pub fn set_h(v: f32) { H_BITS.store(v.to_bits(), std::sync::atomic::Ordering::Relaxed); }
 
 const TOOLBAR_Y: f32 = 67.0;
 const BAR_W: f32 = 320.0;
@@ -21,7 +26,7 @@ const BAR_H: f32 = 62.0;
 pub const MENU_W: f32 = 218.0;
 pub const MENU_ITEM: f32 = 40.0;
 pub const MENU_ITEMS: [&str; 5] = ["Add from clipboard", "Scan QR code", "Test server latency", "Sort by ping", "Refresh subscription"];
-const BAR_Y: f32 = H - 25.0 - BAR_H;
+fn bar_y() -> f32 { h() - 25.0 - BAR_H }
 /// Design space is RTL; true mirrors everything for English.
 pub const MIRROR: bool = true;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -116,7 +121,7 @@ impl App {
         scene.appearance.dark = dark;
         scene.appearance.transparency = 0.12; // more tint: white label on the primary button needs the contrast
         scene.appearance.adapt_to_content = false; // 0.2.6 has no ink read-back: glass follows the scheme
-        let tab_bar = scene.add(Glass::new(Rect::new((W - BAR_W) * 0.5, BAR_Y, BAR_W, BAR_H)).shape(Shape::Capsule).material(Self::glass()));
+        let tab_bar = scene.add(Glass::new(Rect::new((W - BAR_W) * 0.5, bar_y(), BAR_W, BAR_H)).shape(Shape::Capsule).material(Self::glass()));
         let mut app = Self {
             scene, tab: Tab::Connect, conn: Conn::Off, dark, selected: 0, tools_on: [false, false, true, false],
             scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, action: None, more: None, menu: None, tab_bar, content_dirty: true,
@@ -131,8 +136,8 @@ impl App {
         let left = (W - BAR_W) * 0.5;
         if MIRROR { left + (t.index() as f32 + 0.5) * (BAR_W / 3.0) } else { left + BAR_W - (t.index() as f32 + 0.5) * (BAR_W / 3.0) }
     }
-    fn connect_rect() -> Rect { Rect::new((W - 320.0) * 0.5, BAR_Y - 14.0 - 56.0, 320.0, 56.0) }
-    fn search_rect() -> Rect { Rect::new((W - 360.0) * 0.5, BAR_Y - 12.0 - 52.0, 360.0, 52.0) }
+    fn connect_rect() -> Rect { Rect::new((W - 320.0) * 0.5, bar_y() - 14.0 - 56.0, 320.0, 56.0) }
+    fn search_rect() -> Rect { Rect::new((W - 360.0) * 0.5, bar_y() - 12.0 - 52.0, 360.0, 52.0) }
 
     /// Keep the set of glass in the scene in step with the tab. Glass is created and removed, never hidden.
     fn sync_glass(&mut self) {
@@ -215,7 +220,7 @@ impl App {
         // 4. rows
         if self.tab != Tab::Connect {
             for (act, y, h) in self.row_hits() {
-                if p.y >= y && p.y < y + h && p.y > 111.0 && p.y < BAR_Y - 6.0 {
+                if p.y >= y && p.y < y + h && p.y > 111.0 && p.y < bar_y() - 6.0 {
                     return self.do_act(act);
                 }
             }
@@ -257,18 +262,21 @@ impl App {
         }
     }
 
-    pub fn max_scroll(&self) -> f32 { (self.content_height() - (H - 190.0)).max(0.0) }
+    pub fn max_scroll(&self) -> f32 { (self.content_height() - (h() - 190.0)).max(0.0) }
 
     /// Tap targets in points (LTR/mirrored when `MIRROR`): what a baked-frame player needs as its hidden hit layer.
     pub fn hit_rects() -> Vec<(&'static str, [f32; 4])> {
         let c = Self::connect_rect();
         vec![
             ("connect", [c.x, c.y, c.width, c.height]),
-            ("tabbar", [(W - BAR_W) * 0.5, BAR_Y, BAR_W, BAR_H]),
+            ("tabbar", [(W - BAR_W) * 0.5, bar_y(), BAR_W, BAR_H]),
             ("server_card", [16.0, 520.0, 370.0, 76.0]),
             ("search", [Self::search_rect().x, Self::search_rect().y, Self::search_rect().width, Self::search_rect().height]),
         ]
     }
+
+    /// Forces the next frame to redraw the content layer (after the window or its size changed).
+    pub fn invalidate_content(&mut self) { self.content_dirty = true; }
 
     pub fn menu_open(&self) -> bool { self.menu.is_some() }
 
@@ -385,7 +393,7 @@ impl App {
         text.mirror = MIRROR;
         let mut cv = Canvas { pm, s: scale, mirror: MIRROR };
         let (top, bot) = self.bg();
-        cv.rr_vgrad(0.0, 0.0, W, H, 0.0, top, bot);
+        cv.rr_vgrad(0.0, 0.0, W, h(), 0.0, top, bot);
         match self.tab {
             Tab::Connect => self.content_connect(&mut cv, text),
             _ => {
@@ -415,22 +423,22 @@ impl App {
         cv.rr_vgrad(0.0, 96.0, W, 44.0, 0.0, top, clear(top));
         if self.tab != Tab::Servers {
             // rows ghost out before they reach the tab bar, so labels over the glass stay readable
-            let y0 = BAR_Y - 64.0;
-            let (c0, c1) = (self.bg_at(y0 + 40.0), self.bg_at(H));
+            let y0 = bar_y() - 64.0;
+            let (c0, c1) = (self.bg_at(y0 + 40.0), self.bg_at(h()));
             cv.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear(c0), alpha(c0, 0.9));
-            cv.rr_vgrad(0.0, y0 + 40.0, W, H - y0 - 40.0, 0.0, alpha(c0, 0.9), alpha(c1, 0.92));
+            cv.rr_vgrad(0.0, y0 + 40.0, W, h() - y0 - 40.0, 0.0, alpha(c0, 0.9), alpha(c1, 0.92));
         }
         if self.tab == Tab::Servers {
             let y0 = Self::search_rect().y - 36.0;
-            let (c0, c1) = (self.bg_at(y0 + 40.0), self.bg_at(H));
+            let (c0, c1) = (self.bg_at(y0 + 40.0), self.bg_at(h()));
             cv.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear(c0), alpha(c0, 0.9));
-            cv.rr_vgrad(0.0, y0 + 40.0, W, H - y0 - 40.0, 0.0, alpha(c0, 0.9), alpha(c1, 0.92));
+            cv.rr_vgrad(0.0, y0 + 40.0, W, h() - y0 - 40.0, 0.0, alpha(c0, 0.9), alpha(c1, 0.92));
         }
     }
 
     fn bg_at(&self, y: f32) -> Rgba {
         let (t, b) = self.bg();
-        mix(t, b, y / H)
+        mix(t, b, y / h())
     }
 
     fn bg(&self) -> (Rgba, Rgba) {
