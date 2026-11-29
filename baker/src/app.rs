@@ -18,8 +18,8 @@ pub const H: f32 = 874.0;
 const TOOLBAR_Y: f32 = 67.0;
 const BAR_W: f32 = 320.0;
 const BAR_H: f32 = 62.0;
-pub const MENU_W: f32 = 250.0;
-pub const MENU_ITEM: f32 = 48.0;
+pub const MENU_W: f32 = 218.0;
+pub const MENU_ITEM: f32 = 40.0;
 pub const MENU_ITEMS: [&str; 5] = ["Add from clipboard", "Scan QR code", "Test server latency", "Sort by ping", "Refresh subscription"];
 const BAR_Y: f32 = H - 25.0 - BAR_H;
 /// Design space is RTL; true mirrors everything for English.
@@ -139,7 +139,7 @@ impl App {
         if let Some(m) = self.menu.take() { self.scene.remove(m); }
         if let Some(m) = self.more.take() { self.scene.remove(m); }
         if self.tab == Tab::Servers {
-            self.more = Some(self.scene.add(Glass::new(Rect::new(mx(16.0, 44.0), TOOLBAR_Y, 44.0, 44.0)).material(Self::glass()).interactive()));
+            self.more = Some(self.scene.add(Glass::new(Rect::new(mx(16.0, 44.0), TOOLBAR_Y, 44.0, 44.0)).material(Material { frost: 9.0, ..Self::glass() }).interactive()));
         }
         if let Some(a) = self.action.take() { self.scene.remove(a); }
         self.action = match self.tab {
@@ -276,8 +276,8 @@ impl App {
         let Some(more) = self.more else { return };
         if self.menu.is_some() { return; }
         let b = self.scene.glass(more).map(|g| g.frame).unwrap_or_default();
-        let h = MENU_ITEM * MENU_ITEMS.len() as f32 + 16.0;
-        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(34.0)).material(Material { frost: 6.0, depth: 64.0, specular: 0.95, rim: 0.2, shadow: liquid_rust::Shadow { offset_y: 14.0, blur: 34.0, opacity: 0.22 }, tint: Some(Color::hex(0x415F91).with_alpha(if self.dark { 0.0 } else { 0.10 })), ..Self::glass() }).z(1);
+        let h = MENU_ITEM * MENU_ITEMS.len() as f32 + 12.0;
+        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(28.0)).material(Material { frost: 16.0, depth: 52.0, specular: 0.95, rim: 0.2, shadow: liquid_rust::Shadow { offset_y: 14.0, blur: 34.0, opacity: 0.22 }, tint: Some(Color::hex(0x415F91).with_alpha(if self.dark { 0.0 } else { 0.10 })), ..Self::glass() }).z(1);
         self.menu = Some(self.scene.morph_from(more, panel, Spring::EMERGE));
     }
     pub fn close_menu(&mut self) {
@@ -489,8 +489,10 @@ impl App {
     fn draw_server_card(&self, cv: &mut Canvas, text: &mut Text, idx: usize) {
         let s = &SERVERS[idx];
         cv.rr(16.0, 520.0, 370.0, 76.0, 28.0, self.card());
-        cv.circle(350.0, 558.0, 22.0, s.hue);
-        text.draw(cv.pm, cv.s, s.code, 328.0, 558.0, 44.0, 15.0, 700, [255, 255, 255, 255], Align::Center);
+        if !cv.flag(s.code, 350.0, 558.0, 44.0) {
+            cv.circle(350.0, 558.0, 22.0, s.hue);
+            text.draw(cv.pm, cv.s, s.code, 328.0, 558.0, 44.0, 15.0, 700, [255, 255, 255, 255], Align::Center);
+        }
         text.draw(cv.pm, cv.s, s.name, 120.0, 546.0, 198.0, 17.0, 600, self.ink(), Align::Right);
         text.draw(cv.pm, cv.s, s.proto, 120.0, 570.0, 198.0, 13.0, 400, self.ink2(), Align::Right);
         cv.icon("chevron-forward", 36.0, 558.0, 18.0, alpha(self.ink2(), 0.8));
@@ -535,8 +537,10 @@ impl App {
         match &r.lead {
             Lead::Flag(code, hue, selected) => {
                 if *selected { cv.rr(22.0, y + 4.0, 358.0, r.h - 8.0, 22.0, self.secondary_container()); }
-                cv.circle(350.0, cy, 20.0, *hue);
-                text.draw(cv.pm, cv.s, code, 330.0, cy, 40.0, 14.0, 700, [255, 255, 255, 255], Align::Center);
+                if !cv.flag(code, 350.0, cy, 40.0) {
+                    cv.circle(350.0, cy, 20.0, *hue);
+                    text.draw(cv.pm, cv.s, code, 330.0, cy, 40.0, 14.0, 700, [255, 255, 255, 255], Align::Center);
+                }
                 text_right = 350.0 - 20.0 - 12.0;
             }
             Lead::Icon(name, c) => {
@@ -587,13 +591,13 @@ impl App {
         }
         if let Some(menu) = self.menu {
             let f = frame(menu);
-            let full = MENU_ITEM * MENU_ITEMS.len() as f32 + 16.0;
+            let full = MENU_ITEM * MENU_ITEMS.len() as f32 + 12.0;
             let a = ((f.height / full - 0.45) / 0.45).clamp(0.0, 1.0);
             if a > 0.0 {
                 for (i, label) in MENU_ITEMS.iter().enumerate() {
-                    let cy = f.y + 8.0 + MENU_ITEM * (i as f32 + 0.5);
-                    text.draw(cv.pm, cv.s, label, f.x + 20.0, cy, f.width - 40.0, 17.0, 400, alpha(ink, a), if MIRROR { Align::Left } else { Align::Right });
-                    if i + 1 < MENU_ITEMS.len() { cv.rr(f.x + 20.0, cy + MENU_ITEM * 0.5 - 0.25, f.width - 40.0, 0.5, 0.0, alpha(self.sep(), a)); }
+                    let cy = f.y + 6.0 + MENU_ITEM * (i as f32 + 0.5);
+                    text.draw(cv.pm, cv.s, label, f.x + 18.0, cy, f.width - 36.0, 15.0, 400, alpha(ink, a), if MIRROR { Align::Left } else { Align::Right });
+                    if i + 1 < MENU_ITEMS.len() { cv.rr(f.x + 18.0, cy + MENU_ITEM * 0.5 - 0.25, f.width - 36.0, 0.5, 0.0, alpha(self.sep(), a)); }
                 }
             }
         }
