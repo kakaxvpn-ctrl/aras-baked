@@ -145,12 +145,12 @@ impl App {
     /// Strong liquid glass: a wide, steep bevel that visibly bends what is behind it, chromatic split,
     /// bright specular rim, only a hint of frost so the backdrop stays sharp and readable.
     fn glass() -> Material {
-        Material { refraction: 1.0, depth: 66.0, dispersion: 0.35, frost: 3.0, splay: 0.3, specular: 0.6, rim: 0.10, rim_shade: 0.0, hairline: 0.0, edge: 0.0,
-                   shadow: liquid_rust::Shadow { offset_y: 10.0, blur: 22.0, opacity: 0.06 }, ..Material::clear() }
+        Material { refraction: 1.0, depth: 72.0, dispersion: 0.4, frost: 1.0, splay: 0.18, specular: 0.7, rim: 0.12, rim_shade: 0.16, hairline: 0.06, edge: 0.10,
+                   shadow: liquid_rust::Shadow { offset_y: 10.0, blur: 22.0, opacity: 0.07 }, ..Material::clear() }
     }
 
     fn connect_material(&self) -> Material {
-        match self.conn { Conn::On(_) => Self::glass().tint(Color::hex(0x386A20).with_alpha(0.62)), _ => Self::glass().tint(Color::hex(0x415F91).with_alpha(0.62)) }
+        match self.conn { Conn::On(_) => Self::glass().tint(Color::hex(0x386A20).with_alpha(0.5)), _ => Self::glass().tint(Color::hex(0x415F91).with_alpha(0.5)) }
     }
 
     // ---------- input ----------
@@ -382,14 +382,14 @@ impl App {
             // rows ghost out before they reach the tab bar, so labels over the glass stay readable
             let y0 = BAR_Y - 64.0;
             let (c0, c1) = (self.bg_at(y0 + 40.0), self.bg_at(H));
-            cv.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear(c0), alpha(c0, 0.92));
-            cv.rr_vgrad(0.0, y0 + 40.0, W, H - y0 - 40.0, 0.0, alpha(c0, 0.92), c1);
+            cv.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear(c0), alpha(c0, 0.35));
+            cv.rr_vgrad(0.0, y0 + 40.0, W, H - y0 - 40.0, 0.0, alpha(c0, 0.35), alpha(c1, 0.5));
         }
         if self.tab == Tab::Servers {
             let y0 = Self::search_rect().y - 36.0;
             let (c0, c1) = (self.bg_at(y0 + 40.0), self.bg_at(H));
-            cv.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear(c0), c0);
-            cv.rr_vgrad(0.0, y0 + 40.0, W, H - y0 - 40.0, 0.0, c0, c1);
+            cv.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear(c0), alpha(c0, 0.4));
+            cv.rr_vgrad(0.0, y0 + 40.0, W, H - y0 - 40.0, 0.0, alpha(c0, 0.4), alpha(c1, 0.5));
         }
     }
 
@@ -433,6 +433,10 @@ impl App {
         cv.glow(380.0, 150.0, 240.0, alpha(self.primary(), 0.30 * k));
         cv.glow(30.0, 790.0, 260.0, alpha(mix(self.primary(), self.green(), self.conn_a), 0.55 * k));
         cv.glow(380.0, 800.0, 260.0, alpha([255, 112, 90, 255], 0.35 * k));
+        // fine dot grid (like a map) under the lower glass: crisp little details for the bevel to bend
+        let dot = alpha(self.primary(), if self.dark { 0.55 } else { 0.40 });
+        let mut gy = 706.0;
+        while gy < H { let f = ((gy - 706.0) / 70.0).clamp(0.0, 1.0); let mut gx = 13.0; while gx < W { cv.circle(gx, gy, 1.6, alpha(dot, f)); gx += 13.0; } gy += 13.0; }
         self.draw_server_card(cv, text, self.selected);
 
         // stats
