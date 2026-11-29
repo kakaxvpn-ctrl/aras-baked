@@ -164,8 +164,8 @@ impl App {
     /// Strong liquid glass: a wide, steep bevel that visibly bends what is behind it, chromatic split,
     /// bright specular rim, only a hint of frost so the backdrop stays sharp and readable.
     fn glass() -> Material {
-        Material { refraction: 1.0, depth: 48.0, dispersion: 0.55, frost: 3.0, splay: 0.5, specular: 0.95, rim: 0.32, rim_shade: 0.12, hairline: 0.2, edge: 0.3,
-                   shadow: liquid_rust::Shadow { offset_y: 10.0, blur: 20.0, opacity: 0.10 }, ..Material::clear() }
+        Material { refraction: 1.0, depth: 66.0, dispersion: 0.35, frost: 3.0, splay: 0.3, specular: 0.6, rim: 0.10, rim_shade: 0.0, hairline: 0.0, edge: 0.0,
+                   shadow: liquid_rust::Shadow { offset_y: 10.0, blur: 22.0, opacity: 0.06 }, ..Material::clear() }
     }
 
     fn connect_material(&self) -> Material {
@@ -287,7 +287,7 @@ impl App {
         if self.menu.is_some() { return; }
         let b = self.scene.glass(self.more).map(|g| g.frame).unwrap_or_default();
         let h = MENU_ITEM * MENU_ITEMS.len() as f32 + 16.0;
-        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(34.0)).material(Material { frost: 9.0, depth: 40.0, ..Self::glass() }).z(1);
+        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(34.0)).material(Material { frost: 9.0, depth: 56.0, ..Self::glass() }).z(1);
         self.menu = Some(self.scene.morph_from(self.more, panel, Spring::EMERGE));
     }
     pub fn close_menu(&mut self) {

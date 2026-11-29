@@ -7,7 +7,7 @@ use aras_demo::text::Text;
 use liquid_rust::Vec2;
 use tiny_skia::Pixmap;
 
-const S: f32 = 3.0;
+const S: f32 = 4.0;
 
 struct Rig { gpu: Headless, text: Text, content: Pixmap, overlay: Pixmap }
 
