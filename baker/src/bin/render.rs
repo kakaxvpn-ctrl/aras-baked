@@ -74,6 +74,33 @@ fn main() {
         app.set_scroll(400.0);
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-7-settings-scrolled.png"));
+
+        // liquid glass test section + the bubble tab indicator
+        app.set_scroll(700.0);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-8-fx-section.png"));
+        app.fx.bubble = true; app.sync_glass_pub();
+        app.set_scroll(0.0);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-9-bubble-settings.png"));
+        app.select_tab(Tab::Connect);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-10-bubble-connect.png"));
+        app.select_tab(Tab::Servers);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-11-bubble-servers.png"));
+        // everything glass off: flat M3
+        app.fx.bar = false; app.fx.connect = false; app.fx.search = false; app.fx.more = false; app.fx.menu = false; app.fx.bubble = false;
+        app.sync_glass_pub();
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-12-flat-servers.png"));
+        app.tap(p(364.0, 89.0));
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-13-flat-menu.png"));
+        app.tap(p(300.0, 700.0));
+        app.select_tab(Tab::Connect);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-14-flat-connect.png"));
     }
 
     if frames {

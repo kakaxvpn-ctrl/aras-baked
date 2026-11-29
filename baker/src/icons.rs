@@ -13,7 +13,8 @@ macro_rules! icons {
 }
 icons!("power", "power-outline", "globe", "globe-outline", "settings", "settings-outline", "search-outline", "chevron-forward",
        "arrow-down", "arrow-up", "shield-checkmark-outline", "git-network-outline", "flash-outline", "swap-horizontal-outline",
-       "moon-outline", "contrast-outline", "speedometer-outline", "information-circle-outline", "hardware-chip-outline", "time-outline");
+       "moon-outline", "contrast-outline", "speedometer-outline", "information-circle-outline", "hardware-chip-outline", "time-outline",
+       "water-outline", "ellipsis-horizontal-outline", "layers-outline", "radio-button-on-outline", "sparkles-outline");
 
 /// Draws icon `name` centred on pixel (`cx`, `cy`), `size` pixels square, in colour `c`.
 pub fn draw_px(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, size: f32, c: Rgba) {

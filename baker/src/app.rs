@@ -65,7 +65,7 @@ const TOOLS: [(&str, &str); 4] = [
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Act { None, Select(usize), Tool(usize), Dark, ReduceTransparency, ReduceMotion }
+pub enum Act { None, Select(usize), Tool(usize), Dark, ReduceTransparency, ReduceMotion, FxBar, FxConnect, FxSearch, FxMore, FxMenu, FxBubble, FxStrength, FxQuality }
 impl Act {
     /// Stable name for the baked-frame player's manifest ("select:3", "tool:1", "dark", "rt", "rm", "").
     pub fn name(self) -> String {
@@ -76,6 +76,7 @@ impl Act {
             Act::Dark => "dark".into(),
             Act::ReduceTransparency => "rt".into(),
             Act::ReduceMotion => "rm".into(),
+            _ => "fx".into(),
         }
     }
 }
@@ -85,7 +86,25 @@ enum Trail { None, Ping(u32), Toggle(bool), Value(String), Chevron }
 struct Row { title: String, sub: Option<String>, lead: Lead, trail: Trail, act: Act, h: f32 }
 struct Section { header: &'static str, rows: Vec<Row> }
 
+/// Test switches for the Liquid glass cost: every glass element can be turned off (flat M3 instead).
+#[derive(Clone, Copy, Debug)]
+pub struct Fx { pub bar: bool, pub connect: bool, pub search: bool, pub more: bool, pub menu: bool, pub bubble: bool, pub strength: u8, pub quality: u8 }
+impl Default for Fx { fn default() -> Self { Self { bar: true, connect: true, search: true, more: true, menu: true, bubble: false, strength: 4, quality: 1 } } }
+impl Fx {
+    pub const STRENGTHS: [u32; 5] = [0, 25, 50, 75, 100];
+    /// Render resolution cap, in pixels per point (0 = native). The Android host reads this.
+    pub const QUALITY: [f32; 4] = [1.5, 2.0, 2.5, 0.0];
+    pub const QUALITY_NAMES: [&'static str; 4] = ["Low", "Medium", "High", "Native"];
+    pub fn k(&self) -> f32 { Self::STRENGTHS[self.strength as usize] as f32 / 100.0 }
+    pub fn px_per_pt(&self) -> f32 { Self::QUALITY[self.quality as usize] }
+}
+
 pub struct App {
+    pub fx: Fx,
+    /// Set when the render-quality option changed; the host takes it and rebuilds its buffers.
+    quality_changed: bool,
+    flat_menu: bool,
+    bubble: Option<GlassId>,
     pub scene: Scene,
     pub tab: Tab,
     pub conn: Conn,
@@ -106,7 +125,7 @@ pub struct App {
     action: Option<GlassId>,
     more: Option<GlassId>,
     menu: Option<GlassId>,
-    tab_bar: GlassId,
+    tab_bar: Option<GlassId>,
     content_dirty: bool,
 }
 
@@ -121,10 +140,10 @@ impl App {
         scene.appearance.dark = dark;
         scene.appearance.transparency = 0.12; // more tint: white label on the primary button needs the contrast
         scene.appearance.adapt_to_content = false; // 0.2.6 has no ink read-back: glass follows the scheme
-        let tab_bar = scene.add(Glass::new(Rect::new((W - BAR_W) * 0.5, bar_y(), BAR_W, BAR_H)).shape(Shape::Capsule).material(Self::glass()));
         let mut app = Self {
+            fx: Fx::default(), quality_changed: false, flat_menu: false, bubble: None,
             scene, tab: Tab::Connect, conn: Conn::Off, dark, selected: 0, tools_on: [false, false, true, false],
-            scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, action: None, more: None, menu: None, tab_bar, content_dirty: true,
+            scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, action: None, more: None, menu: None, tab_bar: None, content_dirty: true,
         };
         app.sync_glass();
         app.sel_x = app.tab_cx(Tab::Connect);
@@ -139,22 +158,50 @@ impl App {
     fn connect_rect() -> Rect { Rect::new((W - 320.0) * 0.5, bar_y() - 14.0 - 56.0, 320.0, 56.0) }
     fn search_rect() -> Rect { Rect::new((W - 360.0) * 0.5, bar_y() - 12.0 - 52.0, 360.0, 52.0) }
 
-    /// Keep the set of glass in the scene in step with the tab. Glass is created and removed, never hidden.
+    fn bar_rect() -> Rect { Rect::new((W - BAR_W) * 0.5, bar_y(), BAR_W, BAR_H) }
+    fn more_rect() -> Rect { Rect::new(mx(16.0, 44.0), TOOLBAR_Y, 44.0, 44.0) }
+    fn bubble_rect(&self) -> Rect {
+        let tw = BAR_W / 3.0;
+        Rect::new(self.sel_x - tw * 0.5 + 1.0, bar_y() + 3.0, tw - 2.0, BAR_H - 6.0)
+    }
+
+    /// Keep the set of glass in the scene in step with the tab and the test switches.
+    /// Glass is created and removed, never hidden: a switched-off element costs nothing on the GPU.
     fn sync_glass(&mut self) {
+        let fx = self.fx;
         if let Some(m) = self.menu.take() { self.scene.remove(m); }
+        self.flat_menu = false;
         if let Some(m) = self.more.take() { self.scene.remove(m); }
-        if self.tab == Tab::Servers {
-            self.more = Some(self.scene.add(Glass::new(Rect::new(mx(16.0, 44.0), TOOLBAR_Y, 44.0, 44.0)).material(Material { frost: 9.0, ..Self::glass() }).interactive()));
+        if self.tab == Tab::Servers && fx.more {
+            self.more = Some(self.scene.add(Glass::new(Self::more_rect()).material(self.gm(Material { frost: 9.0, ..Self::glass() })).interactive()));
         }
         if let Some(a) = self.action.take() { self.scene.remove(a); }
         self.action = match self.tab {
-            Tab::Connect => {
-                let r = Self::connect_rect();
-                Some(self.scene.add(Glass::new(r).shape(Shape::Capsule).material(self.connect_material()).interactive()))
-            }
-            Tab::Servers => Some(self.scene.add(Glass::new(Self::search_rect()).shape(Shape::Capsule).material(Self::glass()).interactive())),
+            Tab::Connect if fx.connect => Some(self.scene.add(Glass::new(Self::connect_rect()).shape(Shape::Capsule).material(self.connect_material()).interactive())),
+            Tab::Servers if fx.search => Some(self.scene.add(Glass::new(Self::search_rect()).shape(Shape::Capsule).material(self.gm(Self::glass())).interactive())),
             _ => None,
         };
+        if let Some(t) = self.tab_bar.take() { self.scene.remove(t); }
+        if fx.bar { self.tab_bar = Some(self.scene.add(Glass::new(Self::bar_rect()).shape(Shape::Capsule).material(self.gm(Self::glass())))); }
+        if let Some(b) = self.bubble.take() { self.scene.remove(b); }
+        if fx.bubble {
+            let r = self.bubble_rect();
+            self.bubble = Some(self.scene.add(Glass::new(r).shape(Shape::Capsule).material(self.bubble_material()).z(2)));
+        }
+        self.content_dirty = true;
+    }
+
+    /// Scales a glass material's optical effects by the test "effect" setting (0 = flat, 1 = full).
+    fn gm(&self, m: Material) -> Material {
+        let k = self.fx.k();
+        Material { refraction: m.refraction * k, depth: m.depth * k, dispersion: m.dispersion * k, splay: m.splay * k, specular: m.specular * k, rim: m.rim * k, ..m }
+    }
+
+    /// The tab bubble: a small, clear, strongly refracting drop with a faint primary tint.
+    fn bubble_material(&self) -> Material {
+        self.gm(Material { refraction: 1.0, depth: 40.0, dispersion: 0.5, frost: 0.0, splay: 0.3, specular: 0.9, rim: 0.2, rim_shade: 0.18,
+                           shadow: liquid_rust::Shadow { offset_y: 4.0, blur: 10.0, opacity: 0.10 },
+                           tint: Some(Color::hex(0x415F91).with_alpha(if self.dark { 0.10 } else { 0.06 })), ..Material::clear() })
     }
 
     /// Strong liquid glass: a wide, steep bevel that visibly bends what is behind it, chromatic split,
@@ -165,8 +212,24 @@ impl App {
     }
 
     fn connect_material(&self) -> Material {
-        match self.conn { Conn::On(_) => Self::glass().tint(Color::hex(0x386A20).with_alpha(0.5)), _ => Self::glass().tint(Color::hex(0x415F91).with_alpha(0.5)) }
+        match self.conn { Conn::On(_) => self.gm(Self::glass()).tint(Color::hex(0x386A20).with_alpha(0.5)), _ => self.gm(Self::glass()).tint(Color::hex(0x415F91).with_alpha(0.5)) }
     }
+
+    /// Re-applies the effect strength to every live glass (no rebuild).
+    fn restyle(&mut self) {
+        let sp = Spring::new(0.25, 0.0);
+        if let Some(m) = self.more { self.scene.set_material_with(m, self.gm(Material { frost: 9.0, ..Self::glass() }), sp); }
+        if let Some(a) = self.action {
+            let m = match self.tab { Tab::Connect => self.connect_material(), _ => self.gm(Self::glass()) };
+            self.scene.set_material_with(a, m, sp);
+        }
+        if let Some(t) = self.tab_bar { self.scene.set_material_with(t, self.gm(Self::glass()), sp); }
+        if let Some(b) = self.bubble { self.scene.set_material_with(b, self.bubble_material(), sp); }
+        self.content_dirty = true;
+    }
+
+    pub fn sync_glass_pub(&mut self) { self.sync_glass(); }
+    pub fn take_quality_changed(&mut self) -> bool { std::mem::take(&mut self.quality_changed) }
 
     // ---------- input ----------
     pub fn set_dark(&mut self, dark: bool) {
@@ -203,6 +266,12 @@ impl App {
             self.close_menu();
             return true;
         }
+        // 1b. flat (glass-off) ⋯ button and its flat menu
+        if self.flat_menu { self.flat_menu = false; self.content_dirty = true; return true; }
+        if self.tab == Tab::Servers && self.more.is_none() {
+            let r = Self::more_rect();
+            if p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height { self.open_menu(); return true; }
+        }
         // 2. glass
         if let Some(id) = hit {
             if Some(id) == self.more { self.open_menu(); }
@@ -210,7 +279,7 @@ impl App {
             return true;
         }
         // 3. tab bar (not interactive glass: the selection capsule is host drawn)
-        let bar = self.scene.current_frame(self.tab_bar).unwrap_or_default();
+        let bar = self.tab_bar.and_then(|t| self.scene.current_frame(t)).unwrap_or(Self::bar_rect());
         if p.y >= bar.y && p.y <= bar.y + bar.height && p.x >= bar.x && p.x <= bar.x + bar.width {
             let d = if MIRROR { p.x - bar.x } else { bar.x + bar.width - p.x };
             let i = ((d / (bar.width / 3.0)) as usize).min(2);
@@ -239,6 +308,14 @@ impl App {
             Act::Dark => { let d = !self.dark; self.set_dark(d); }
             Act::ReduceTransparency => self.scene.appearance.reduce_transparency = !self.scene.appearance.reduce_transparency,
             Act::ReduceMotion => self.scene.appearance.reduce_motion = !self.scene.appearance.reduce_motion,
+            Act::FxBar => { self.fx.bar = !self.fx.bar; self.sync_glass(); }
+            Act::FxConnect => { self.fx.connect = !self.fx.connect; self.sync_glass(); }
+            Act::FxSearch => { self.fx.search = !self.fx.search; self.sync_glass(); }
+            Act::FxMore => { self.fx.more = !self.fx.more; self.sync_glass(); }
+            Act::FxMenu => self.fx.menu = !self.fx.menu,
+            Act::FxBubble => { self.fx.bubble = !self.fx.bubble; self.sync_glass(); }
+            Act::FxStrength => { self.fx.strength = (self.fx.strength + 1) % 5; self.restyle(); }
+            Act::FxQuality => { self.fx.quality = (self.fx.quality + 1) % 4; self.quality_changed = true; }
         }
         self.content_dirty = true;
         true
@@ -278,18 +355,23 @@ impl App {
     /// Forces the next frame to redraw the content layer (after the window or its size changed).
     pub fn invalidate_content(&mut self) { self.content_dirty = true; }
 
-    pub fn menu_open(&self) -> bool { self.menu.is_some() }
+    pub fn menu_open(&self) -> bool { self.menu.is_some() || self.flat_menu }
 
     pub fn open_menu(&mut self) {
-        let Some(more) = self.more else { return };
-        if self.menu.is_some() { return; }
-        let b = self.scene.glass(more).map(|g| g.frame).unwrap_or_default();
+        if self.menu.is_some() || self.flat_menu || self.tab != Tab::Servers { return; }
+        if !self.fx.menu { self.flat_menu = true; self.content_dirty = true; return; }
+        let b = self.more.and_then(|m| self.scene.glass(m).map(|g| g.frame)).unwrap_or(Self::more_rect());
         let h = MENU_ITEM * MENU_ITEMS.len() as f32 + 12.0;
-        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(28.0)).material(Material { frost: 16.0, depth: 52.0, specular: 0.95, rim: 0.2, shadow: liquid_rust::Shadow { offset_y: 14.0, blur: 34.0, opacity: 0.22 }, tint: Some(Color::hex(0x415F91).with_alpha(if self.dark { 0.0 } else { 0.10 })), ..Self::glass() }).z(1);
-        self.menu = Some(self.scene.morph_from(more, panel, Spring::EMERGE));
+        let panel = Glass::new(Rect::new(mx(16.0, MENU_W), b.y + b.height + 8.0, MENU_W, h)).shape(Shape::Rounded(28.0)).material(self.gm(Material { frost: 16.0, depth: 52.0, specular: 0.95, rim: 0.2, shadow: liquid_rust::Shadow { offset_y: 14.0, blur: 34.0, opacity: 0.22 }, tint: Some(Color::hex(0x415F91).with_alpha(if self.dark { 0.0 } else { 0.10 })), ..Self::glass() })).z(1);
+        self.menu = Some(match self.more { Some(more) => self.scene.morph_from(more, panel, Spring::EMERGE), None => self.scene.add(panel) });
     }
     pub fn close_menu(&mut self) {
-        if let (Some(m), Some(more)) = (self.menu.take(), self.more) { self.scene.shrink_into(m, more, Spring::RECEDE); }
+        if self.flat_menu { self.flat_menu = false; self.content_dirty = true; }
+        match (self.menu.take(), self.more) {
+            (Some(m), Some(more)) => self.scene.shrink_into(m, more, Spring::RECEDE),
+            (Some(m), None) => self.scene.remove(m),
+            _ => {}
+        }
     }
 
     // ---------- time ----------
@@ -320,6 +402,7 @@ impl App {
         if (self.conn_a - target).abs() > 0.002 { self.conn_a += (target - self.conn_a) * k; self.content_dirty = true; moving = true; } else { self.conn_a = target; }
         let tx = self.tab_cx(self.tab);
         if (self.sel_x - tx).abs() > 0.1 { self.sel_x += (tx - self.sel_x) * (1.0 - (-dt * 16.0).exp()); moving = true; } else { self.sel_x = tx; }
+        if let Some(b) = self.bubble { let r = self.bubble_rect(); self.scene.place(b, r); }
         moving
     }
 
@@ -341,6 +424,20 @@ impl App {
                         Row { title: "Reduce transparency".into(), sub: Some("Glass becomes more opaque".into()), lead: ic("contrast-outline", blue), trail: Trail::Toggle(self.scene.appearance.reduce_transparency), act: Act::ReduceTransparency, h: 64.0 },
                         Row { title: "Reduce motion".into(), sub: Some("No springs or stretching".into()), lead: ic("speedometer-outline", orange), trail: Trail::Toggle(self.scene.appearance.reduce_motion), act: Act::ReduceMotion, h: 64.0 },
                     ] },
+                    Section { header: "Liquid glass (test)", rows: {
+                        let fx = self.fx;
+                        let tg = |t: &str, sub: &str, i: &'static str, c: Rgba, on: bool, a: Act| Row { title: t.into(), sub: Some(sub.into()), lead: ic(i, c), trail: Trail::Toggle(on), act: a, h: 64.0 };
+                        vec![
+                            tg("Tab bar glass", "Off = flat Material 3 bar", "layers-outline", blue, fx.bar, Act::FxBar),
+                            tg("Tab bubble", "Glass drop marks the active tab", "water-outline", teal, fx.bubble, Act::FxBubble),
+                            tg("Connect button", "Off = flat filled button", "power-outline", green, fx.connect, Act::FxConnect),
+                            tg("Search bar", "Servers tab", "search-outline", purple, fx.search, Act::FxSearch),
+                            tg("More button", "Servers tab, top corner", "ellipsis-horizontal-outline", orange, fx.more, Act::FxMore),
+                            tg("More menu", "Off = flat menu panel", "radio-button-on-outline", blue, fx.menu, Act::FxMenu),
+                            Row { title: "Effect amount".into(), sub: Some("Tap to cycle 0 / 25 / 50 / 75 / 100%".into()), lead: ic("sparkles-outline", purple), trail: Trail::Value(format!("{}%", Fx::STRENGTHS[fx.strength as usize])), act: Act::FxStrength, h: 64.0 },
+                            Row { title: "Render quality".into(), sub: Some("Lower = smoother. Phone only".into()), lead: ic("speedometer-outline", orange), trail: Trail::Value(Fx::QUALITY_NAMES[fx.quality as usize].to_string()), act: Act::FxQuality, h: 64.0 },
+                        ]
+                    } },
                     Section { header: "About", rows: vec![
                         Row { title: "Version".into(), sub: None, lead: ic("information-circle-outline", blue), trail: Trail::Value("0.1.0 beta".to_string()), act: Act::None, h: 56.0 },
                         Row { title: "Subscription".into(), sub: None, lead: ic("time-outline", teal), trail: Trail::Value("23 days left".to_string()), act: Act::None, h: 56.0 },
@@ -610,6 +707,45 @@ impl App {
             }
         }
 
+        // flat Material 3 stand-ins for glass that is switched off
+        let flat = if self.dark { [43, 45, 52, 255] } else { [231, 233, 244, 255] };
+        if self.tab == Tab::Servers && self.more.is_none() {
+            let m = Self::more_rect();
+            cv.rr(m.x, m.y, m.width, m.height, 22.0, flat);
+            if !self.flat_menu { for i in 0..3 { cv.circle(m.x + 12.0 + 10.0 * i as f32, m.y + 22.0, 2.4, ink); } }
+        }
+        if self.flat_menu {
+            let m = Self::more_rect();
+            let full = MENU_ITEM * MENU_ITEMS.len() as f32 + 12.0;
+            let (x, y) = (mx(16.0, MENU_W), m.y + m.height + 8.0);
+            cv.rr(x, y, MENU_W, full, 28.0, flat);
+            for (i, label) in MENU_ITEMS.iter().enumerate() {
+                let cy = y + 6.0 + MENU_ITEM * (i as f32 + 0.5);
+                text.draw(cv.pm, cv.s, label, x + 18.0, cy, MENU_W - 36.0, 15.0, 400, ink, if MIRROR { Align::Left } else { Align::Right });
+                if i + 1 < MENU_ITEMS.len() { cv.rr(x + 18.0, cy + MENU_ITEM * 0.5 - 0.25, MENU_W - 36.0, 0.5, 0.0, self.sep()); }
+            }
+        }
+        if self.action.is_none() {
+            match self.tab {
+                Tab::Connect => {
+                    let r = Self::connect_rect();
+                    cv.rr(r.x, r.y, r.width, r.height, 28.0, self.conn_color());
+                    let label = match self.conn { Conn::Off => "Connect", Conn::Connecting(_) => "Cancel", Conn::On(_) => "Disconnect" };
+                    text.draw(cv.pm, cv.s, label, r.x, r.y + r.height * 0.5, r.width, 18.0, 700, self.on_primary(), Align::Center);
+                }
+                Tab::Servers => {
+                    let r = Self::search_rect();
+                    cv.rr(r.x, r.y, r.width, r.height, 26.0, flat);
+                    let iy = r.y + r.height * 0.5;
+                    let ix = if MIRROR { r.x + 28.0 } else { r.x + r.width - 28.0 };
+                    crate::icons::draw_px(cv.pm, "search-outline", ix * cv.s, iy * cv.s, 22.0 * cv.s, self.ink2());
+                    if MIRROR { text.draw(cv.pm, cv.s, "Search servers", r.x + 50.0, iy, r.width - 70.0, 17.0, 400, self.ink2(), Align::Left); }
+                    else { text.draw(cv.pm, cv.s, "Search servers", r.x + 20.0, iy, r.width - 70.0, 17.0, 400, self.ink2(), Align::Right); }
+                }
+                _ => {}
+            }
+        }
+
         // floating action
         if let Some(a) = self.action {
             let f = frame(a);
@@ -636,9 +772,12 @@ impl App {
         }
 
         // tab bar: selection capsule (host drawn, never a second glass), icons, names
-        let bar = frame(self.tab_bar);
+        let bar = self.tab_bar.map(frame).unwrap_or(Self::bar_rect());
         let tw = bar.width / 3.0;
-        cv.rr(self.sel_x - tw * 0.5 + 2.0, bar.y + 4.0, tw - 4.0, bar.height - 8.0, 27.0, alpha(self.secondary_container(), 0.95));
+        if self.tab_bar.is_none() { cv.rr(bar.x, bar.y, bar.width, bar.height, bar.height * 0.5, flat); }
+        if self.bubble.is_none() {
+            cv.rr(self.sel_x - tw * 0.5 + 2.0, bar.y + 4.0, tw - 4.0, bar.height - 8.0, 27.0, alpha(self.secondary_container(), 0.95));
+        }
         for t in Tab::ALL {
             let cx = self.tab_cx(t);
             let col = if t == self.tab { self.on_secondary_container() } else { self.ink2() };

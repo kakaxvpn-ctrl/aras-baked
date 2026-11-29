@@ -21,19 +21,27 @@ struct Host {
     content: Pixmap,
     overlay: Pixmap,
     scale: f32,
+    /// native screen pixels per point (touch coordinates)
+    touch: f32,
     _window: ndk::native_window::NativeWindow,
 }
 
 impl Host {
-    fn new(window: ndk::native_window::NativeWindow) -> Option<(Self, f32)> {
-        let (w, h) = (window.width().max(1) as u32, window.height().max(1) as u32);
+    fn new(window: ndk::native_window::NativeWindow, cap: f32) -> Option<(Self, f32)> {
+        let (nw, nh) = (window.width().max(1) as u32, window.height().max(1) as u32);
         // fit the design (402 pt wide) to the screen width; very short screens shrink instead of squashing
-        let mut scale = w as f32 / W;
-        let mut h_pt = h as f32 / scale;
+        let mut touch = nw as f32 / W;
+        let mut h_pt = nh as f32 / touch;
         if h_pt < 780.0 {
-            scale = h as f32 / 780.0;
+            touch = nh as f32 / 780.0;
             h_pt = 780.0;
         }
+        // render-quality cap: draw fewer pixels per point and let the compositor scale the buffer up
+        let scale = if cap > 0.0 { touch.min(cap) } else { touch };
+        let (w, h) = (((W * scale).round() as u32).max(1), ((h_pt * scale).round() as u32).max(1));
+        let (w, h) = if scale >= touch { (nw, nh) } else { (w, h) };
+        let _ = window.set_buffers_geometry(w as i32, h as i32, None);
+        let scale = if scale >= touch { touch } else { w as f32 / W };
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let raw_window = RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(NonNull::new(window.ptr().as_ptr().cast())?));
         let surface = unsafe {
@@ -51,7 +59,7 @@ impl Host {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
         let gpu = Gpu::new(device, queue, config.format, raw, (w, h), scale);
-        let host = Self { surface, config, gpu, content: Pixmap::new(w, h)?, overlay: Pixmap::new(w, h)?, scale, _window: window };
+        let host = Self { surface, config, gpu, content: Pixmap::new(w, h)?, overlay: Pixmap::new(w, h)?, scale, touch, _window: window };
         Some((host, h_pt))
     }
 }
@@ -59,6 +67,7 @@ impl Host {
 #[derive(Default)]
 struct State {
     host: Option<Host>,
+    window: Option<ndk::native_window::NativeWindow>,
     app: Option<App>,
     text: Option<Text>,
     last: Option<Instant>,
@@ -75,13 +84,17 @@ struct State {
 impl State {
     fn init(&mut self, window: ndk::native_window::NativeWindow) {
         self.host = None;
-        let Some((host, h_pt)) = Host::new(window) else {
+        let cap = self.app.as_ref().map_or(1.5, |a| a.fx.px_per_pt());
+        self.window = Some(window.clone());
+        let Some((host, h_pt)) = Host::new(window, cap) else {
             log::error!("could not create the GPU surface");
             return;
         };
         app::set_h(h_pt);
         if self.app.is_none() || self.text.is_none() {
-            self.app = Some(App::new(false));
+            let mut a = App::new(false);
+            a.fx.quality = 0; // Low by default (1.5 px/pt): the phone is the slow case
+            self.app = Some(a);
             self.text = Some(Text::new());
         }
         self.host = Some(host);
@@ -99,7 +112,7 @@ impl State {
         let (Some(host), Some(app)) = (&self.host, &mut self.app) else { return InputStatus::Unhandled };
         if m.pointer_count() == 0 { return InputStatus::Handled; }
         let ptr = m.pointer_at_index(0);
-        let p = Vec2::new(ptr.x() / host.scale, ptr.y() / host.scale);
+        let p = Vec2::new(ptr.x() / host.touch, ptr.y() / host.touch);
         let now = Instant::now();
         match m.action() {
             MotionAction::Down => {
@@ -138,6 +151,7 @@ impl State {
             _ => {}
         }
         self.dirty = true;
+        if app.take_quality_changed() { if let Some(w) = self.window.clone() { self.init(w); } }
         InputStatus::Handled
     }
 
@@ -197,7 +211,7 @@ fn android_main(app: AndroidApp) {
                     MainEvent::InitWindow { .. } => {
                         if let Some(w) = app.native_window() { st.init(w); }
                     }
-                    MainEvent::TerminateWindow { .. } => st.host = None,
+                    MainEvent::TerminateWindow { .. } => { st.host = None; st.window = None; }
                     MainEvent::WindowResized { .. } | MainEvent::RedrawNeeded { .. } | MainEvent::ContentRectChanged { .. } => {
                         if let Some(w) = app.native_window() { st.init(w); }
                     }
