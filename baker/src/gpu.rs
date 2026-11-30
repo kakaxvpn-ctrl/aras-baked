@@ -75,6 +75,7 @@ fn catmull(uv: vec2<f32>) -> vec3<f32> {
     return r;
 }
 
+//AI_DECL
 @fragment fn fs(i: VOut) -> @location(0) vec4<f32> {
     let uv = i.uv;
     let px = 1.0 / u.src;
@@ -97,6 +98,7 @@ fn catmull(uv: vec2<f32>) -> vec3<f32> {
         }
     }
     col = clamp(col, lo, hi);
+//AI_USE
     // contrast-limited sharpen: unsharp against a small blur, kept inside the local range
     let q = px * 0.75;
     let blur = 0.25 * (s(uv + vec2<f32>(q.x, 0.0)) + s(uv - vec2<f32>(q.x, 0.0)) + s(uv + vec2<f32>(0.0, q.y)) + s(uv - vec2<f32>(0.0, q.y)));
@@ -105,7 +107,72 @@ fn catmull(uv: vec2<f32>) -> vec3<f32> {
 }
 "#;
 
+/// Anime4K "CNN x2 S" (bloc97, MIT; weights from the WebSR repo, MIT): four 3x3 convolutions at the *source*
+/// resolution (RGBA -> 4, then CReLU 8 -> 4 three times). The last layer's 4 channels are a luma residual for the
+/// four sub-pixels of a 2x grid, added on top of the interpolated image. Cheap because it never runs at output size.
+const AI_COMMON: &str = r#"
+struct Dims { w: u32, h: u32, enc: u32, pad: u32 };
+@group(0) @binding(0) var<uniform> d: Dims;
+@group(0) @binding(1) var<storage, read> wts: array<f32>;
+@group(0) @binding(2) var<storage, read_write> outb: array<vec4<f32>>;
+fn mulk(base: u32, v: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(wts[base], wts[base + 1u], wts[base + 2u], wts[base + 3u]) * v.x
+         + vec4<f32>(wts[base + 4u], wts[base + 5u], wts[base + 6u], wts[base + 7u]) * v.y
+         + vec4<f32>(wts[base + 8u], wts[base + 9u], wts[base + 10u], wts[base + 11u]) * v.z
+         + vec4<f32>(wts[base + 12u], wts[base + 13u], wts[base + 14u], wts[base + 15u]) * v.w;
+}
+fn off(i: u32) -> vec2<i32> {
+    // same tap order as the reference: x = -1,0,1 outer; y = -1,0,1 inner
+    return vec2<i32>(i32(i / 3u) - 1, i32(i % 3u) - 1);
+}
+fn clampc(p: vec2<i32>) -> vec2<i32> { return clamp(p, vec2<i32>(0), vec2<i32>(i32(d.w) - 1, i32(d.h) - 1)); }
+fn enc3(c: vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+"#;
+const AI_IN: &str = r#"
+@group(0) @binding(3) var src: texture_2d<f32>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= d.w || id.y >= d.h) { return; }
+    let c0 = vec2<i32>(id.xy);
+    var r = vec4<f32>(0.0);
+    for (var i = 0u; i < 9u; i++) {
+        var t = textureLoad(src, clampc(c0 + off(i)), 0);
+        if (d.enc != 0u) { t = vec4<f32>(enc3(t.rgb), t.a); }
+        r += mulk(16u * i, t);
+    }
+    r += vec4<f32>(wts[144], wts[145], wts[146], wts[147]);
+    outb[id.y * d.w + id.x] = r;
+}
+"#;
+const AI_MID: &str = r#"
+@group(0) @binding(3) var<storage, read> inb: array<vec4<f32>>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= d.w || id.y >= d.h) { return; }
+    let c0 = vec2<i32>(id.xy);
+    var r = vec4<f32>(0.0);
+    for (var i = 0u; i < 9u; i++) {
+        let p = clampc(c0 + off(i));
+        let v = inb[u32(p.y) * d.w + u32(p.x)];
+        r += mulk(16u * i, max(v, vec4<f32>(0.0)));
+        r += mulk(16u * (i + 9u), max(-v, vec4<f32>(0.0)));
+    }
+    r += vec4<f32>(wts[288], wts[289], wts[290], wts[291]);
+    outb[id.y * d.w + id.x] = r;
+}
+"#;
+
+struct Ai {
+    /// (pipeline, bind group) per layer, run in order at source resolution
+    layers: Vec<(wgpu::ComputePipeline, wgpu::BindGroup)>,
+    groups: (u32, u32),
+    _bufs: Vec<wgpu::Buffer>,
+}
+
 struct Up {
+    ai: Option<Ai>,
     mid_srgb: wgpu::TextureView,
     pipeline: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
@@ -196,6 +263,47 @@ impl Gpu {
         self.upload(&self.overlay, pm, self.out_size);
     }
 
+    /// Compute passes of the CNN. Returns the layers and the buffer holding the last layer's output.
+    fn build_ai(d: &wgpu::Device, queue: &wgpu::Queue, src: &wgpu::TextureView, size: (u32, u32), decode: bool) -> (Ai, wgpu::Buffer) {
+        const W: &[u8] = include_bytes!("../models/anime4k-cnn-2x-s.bin");
+        let floats: Vec<f32> = W.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        // per layer: kernels then 4 bias values (layer 1: 144 + 4; the others 288 + 4)
+        let spans = [(0usize, 148usize), (148, 292), (440, 292), (732, 292)];
+        let bytes = (size.0 as u64) * (size.1 as u64) * 16;
+        let mk = |label| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: bytes, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+        let (a, b) = (mk("aras cnn a"), mk("aras cnn b"));
+        let dims = d.create_buffer(&wgpu::BufferDescriptor { label: Some("aras cnn dims"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let dv: [u32; 4] = [size.0, size.1, decode as u32, 0];
+        queue.write_buffer(&dims, 0, unsafe { std::slice::from_raw_parts(dv.as_ptr().cast(), 16) });
+        let in_mod = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("aras cnn in"), source: wgpu::ShaderSource::Wgsl(format!("{AI_COMMON}{AI_IN}").into()) });
+        let mid_mod = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("aras cnn mid"), source: wgpu::ShaderSource::Wgsl(format!("{AI_COMMON}{AI_MID}").into()) });
+        let mut layers = Vec::new();
+        let mut bufs = vec![dims.clone()];
+        for (n, (start, len)) in spans.iter().enumerate() {
+            let wb = d.create_buffer(&wgpu::BufferDescriptor { label: Some("aras cnn w"), size: (*len as u64) * 4, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            queue.write_buffer(&wb, 0, unsafe { std::slice::from_raw_parts(floats[*start..*start + *len].as_ptr().cast(), len * 4) });
+            let module = if n == 0 { &in_mod } else { &mid_mod };
+            let pipeline = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("aras cnn"), layout: None, module, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+            // 1: a -> b is wrong for odd layers; ping-pong: L1 -> a, L2 -> b, L3 -> a, L4 -> b
+            let (inp, out) = match n { 1 => (&a, &b), 2 => (&b, &a), 3 => (&a, &b), _ => (&a, &a) };
+            let third = if n == 0 { wgpu::BindingResource::TextureView(src) } else { inp.as_entire_binding() };
+            let out_buf = if n == 0 { &a } else { out };
+            let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("aras cnn"), layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: dims.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wb.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: out_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: third },
+                ],
+            });
+            layers.push((pipeline, bind));
+            bufs.push(wb);
+        }
+        bufs.push(a);
+        (Ai { layers, groups: (size.0.div_ceil(8), size.1.div_ceil(8)), _bufs: bufs }, b)
+    }
+
     /// Render glass at the internal `size`, then upscale to `out` (the real target) with a sharpening pass.
     /// Labels are drawn on top at the full output size, so text stays crisp. `mode`: 0 FSR1-style, 1 edge-aware.
     pub fn with_upscale(mut self, out: (u32, u32), mode: u32, sharp: f32, raw_views: bool) -> Self {
@@ -209,7 +317,9 @@ impl Gpu {
         });
         let mid_srgb = mid.create_view(&Default::default());
         let mid_raw = if raw_views { mid.create_view(&wgpu::TextureViewDescriptor { format: Some(wgpu::TextureFormat::Rgba8Unorm), ..Default::default() }) } else { mid.create_view(&Default::default()) };
-        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("aras upscale"), source: wgpu::ShaderSource::Wgsl(UPSCALE_WGSL.into()) });
+        let ai_mode = mode >= 2;
+        let src_wgsl = if ai_mode { UPSCALE_WGSL.replace("//AI_DECL", "@group(0) @binding(3) var<storage, read> resid: array<vec4<f32>>;\nfn residual(uv: vec2<f32>) -> f32 {\n    // the network's 2x grid (w*2 x h*2), bilinear so any output size works\n    let w = i32(u.src.x); let h = i32(u.src.y);\n    let g = uv * u.src * 2.0 - 0.5;\n    let g0 = floor(g);\n    let f = g - g0;\n    var r = array<f32, 4>(0.0, 0.0, 0.0, 0.0);\n    for (var k = 0; k < 4; k++) {\n        let gx = clamp(i32(g0.x) + (k & 1), 0, w * 2 - 1);\n        let gy = clamp(i32(g0.y) + (k >> 1), 0, h * 2 - 1);\n        let px = resid[u32((gy >> 1) * w + (gx >> 1))];\n        r[k] = px[(gx & 1) + (gy & 1) * 2];\n    }\n    return mix(mix(r[0], r[1], f.x), mix(r[2], r[3], f.x), f.y);\n}").replace("//AI_USE", "    if (u.mode > 1.5) { return vec4<f32>(clamp(col + vec3<f32>(residual(uv)), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0); }") } else { UPSCALE_WGSL.replace("//AI_DECL", "").replace("//AI_USE", "") };
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("aras upscale"), source: wgpu::ShaderSource::Wgsl(src_wgsl.into()) });
         let pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("aras upscale"), layout: None,
             vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
@@ -224,14 +334,16 @@ impl Gpu {
         let data: [f32; 8] = [self.size.0 as f32, self.size.1 as f32, mode as f32, sharp, if raw_views { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0];
         self.queue.write_buffer(&uni, 0, bytemuck_cast(&data));
         let lin = d.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-        let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("aras upscale"), layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&mid_raw) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&lin) },
-                wgpu::BindGroupEntry { binding: 2, resource: uni.as_entire_binding() },
-            ],
-        });
+        // the AI path: four convolutions at source size, then the final pass adds their residual
+        let ai = if ai_mode { Some(Self::build_ai(d, &self.queue, &mid_raw, self.size, !raw_views)) } else { None };
+        let mut entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&mid_raw) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&lin) },
+            wgpu::BindGroupEntry { binding: 2, resource: uni.as_entire_binding() },
+        ];
+        if let Some((_, last)) = &ai { entries.push(wgpu::BindGroupEntry { binding: 3, resource: last.as_entire_binding() }); }
+        let bind = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("aras upscale"), layout: &pipeline.get_bind_group_layout(0), entries: &entries });
+        let ai = ai.map(|(a, _)| a);
         // the label overlay now lives at output size
         let extent = wgpu::Extent3d { width: out.0, height: out.1, depth_or_array_layers: 1 };
         self.overlay = d.create_texture(&wgpu::TextureDescriptor {
@@ -248,7 +360,7 @@ impl Gpu {
             ],
         });
         self.out_size = out;
-        self.up = Some(Up { mid_srgb, pipeline, bind, uni, _mid: mid });
+        self.up = Some(Up { ai, mid_srgb, pipeline, bind, uni, _mid: mid });
         self
     }
 
@@ -269,6 +381,14 @@ impl Gpu {
     pub fn draw_overlay(&self, enc: &mut wgpu::CommandEncoder, target_raw: &wgpu::TextureView) {
         if let Some(u) = &self.up {
             let _ = &u.uni;
+            if let Some(ai) = &u.ai {
+                let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("aras cnn"), timestamp_writes: None });
+                for (pipe, bind) in &ai.layers {
+                    cp.set_pipeline(pipe);
+                    cp.set_bind_group(0, bind, &[]);
+                    cp.dispatch_workgroups(ai.groups.0, ai.groups.1, 1);
+                }
+            }
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("aras upscale"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
