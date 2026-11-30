@@ -111,6 +111,23 @@ fn main() {
         let lo = 1.5f32;
         let (iw, ih) = ((W * lo) as u32, (H * lo) as u32);
         let (ow, oh) = ((W * S) as u32, (H * S) as u32);
+        {
+            // baseline: what "Upscale: Off" looks like on the phone (everything at low res, stretched by the compositor)
+            let mut g = Headless::new((iw, ih), lo);
+            let mut text = Text::new();
+            let mut content = Pixmap::new(iw, ih).unwrap();
+            let mut overlay = Pixmap::new(iw, ih).unwrap();
+            let mut app = App::new(false);
+            app.select_tab(Tab::Servers); app.set_scroll(260.0); settle(&mut app); app.take_content_dirty();
+            app.draw_content(&mut content, &mut text, lo);
+            g.gpu.upload_content(&content);
+            app.draw_labels(&mut overlay, &mut text, lo);
+            g.gpu.upload_overlay(&overlay);
+            g.render(&app.scene, true);
+            let img = g.read();
+            let big = image::imageops::resize(&img, ow, oh, image::imageops::FilterType::Triangle);
+            save(big, "up-bilinear.png");
+        }
         for (name, mode) in [("fsr", Some((0u32, 0.7f32))), ("edge", Some((1, 0.7))), ("off", None)] {
             let mut g = match mode { Some(m) => Headless::new_up((iw, ih), (ow, oh), lo, Some(m)), None => Headless::new((ow, oh), S) };
             let (cs, ls) = if mode.is_some() { (lo, S) } else { (S, S) };

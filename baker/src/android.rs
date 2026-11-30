@@ -25,6 +25,7 @@ struct Host {
     out_scale: f32,
     /// native screen pixels per point (touch coordinates)
     touch: f32,
+    info: String,
     _window: ndk::native_window::NativeWindow,
 }
 
@@ -67,7 +68,7 @@ impl Host {
         let mut gpu = Gpu::new(device, queue, config.format, raw, (w, h), scale);
         if up { gpu = gpu.with_upscale((nw, nh), upscale - 1, 0.7, true); }
         let out_scale = if up { touch } else { scale };
-        let host = Self { surface, config, gpu, content: Pixmap::new(w, h)?, overlay: Pixmap::new(sw, sh)?, scale, out_scale, touch, _window: window };
+        let host = Self { surface, config, gpu, content: Pixmap::new(w, h)?, overlay: Pixmap::new(sw, sh)?, scale, out_scale, touch, info: format!("{w}x{h} > {sw}x{sh}{}", if up { " up" } else { "" }), _window: window };
         Some((host, h_pt))
     }
 }
@@ -106,6 +107,7 @@ impl State {
             self.app = Some(a);
             self.text = Some(Text::new());
         }
+        if let Some(a) = &mut self.app { a.diag = host.info.clone(); }
         self.host = Some(host);
         self.dirty = true;
         self.last = None;

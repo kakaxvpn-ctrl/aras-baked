@@ -102,6 +102,8 @@ impl Fx {
 
 pub struct App {
     pub fx: Fx,
+    /// What the host actually renders (set by the Android host): shown in the test section.
+    pub diag: String,
     /// Set when the render-quality option changed; the host takes it and rebuilds its buffers.
     quality_changed: bool,
     flat_menu: bool,
@@ -142,7 +144,7 @@ impl App {
         scene.appearance.transparency = 0.12; // more tint: white label on the primary button needs the contrast
         scene.appearance.adapt_to_content = false; // 0.2.6 has no ink read-back: glass follows the scheme
         let mut app = Self {
-            fx: Fx::default(), quality_changed: false, flat_menu: false, bubble: None,
+            fx: Fx::default(), diag: String::from("desktop"), quality_changed: false, flat_menu: false, bubble: None,
             scene, tab: Tab::Connect, conn: Conn::Off, dark, selected: 0, tools_on: [false, false, true, false],
             scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, action: None, more: None, menu: None, tab_bar: None, content_dirty: true,
         };
@@ -442,6 +444,7 @@ impl App {
                             tg("More menu", "Off = flat menu panel", "radio-button-on-outline", blue, fx.menu, Act::FxMenu),
                             Row { title: "Effect amount".into(), sub: Some("Tap to cycle 0 / 25 / 50 / 75 / 100%".into()), lead: ic("sparkles-outline", purple), trail: Trail::Value(format!("{}%", Fx::STRENGTHS[fx.strength as usize])), act: Act::FxStrength, h: 64.0 },
                             Row { title: "Upscale".into(), sub: Some("Render low, sharpen up. Text stays crisp".into()), lead: ic("sparkles-outline", teal), trail: Trail::Value(Fx::UPSCALE_NAMES[fx.upscale as usize].to_string()), act: Act::FxUpscale, h: 64.0 },
+                            Row { title: "Render info".into(), sub: Some("Internal buffer to screen. up = upscaler active".into()), lead: ic("information-circle-outline", blue), trail: Trail::Value(self.diag.clone()), act: Act::None, h: 64.0 },
                             Row { title: "Render quality".into(), sub: Some("Lower = smoother. Phone only".into()), lead: ic("speedometer-outline", orange), trail: Trail::Value(Fx::QUALITY_NAMES[fx.quality as usize].to_string()), act: Act::FxQuality, h: 64.0 },
                         ]
                     } },
