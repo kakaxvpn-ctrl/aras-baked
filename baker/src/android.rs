@@ -21,13 +21,15 @@ struct Host {
     content: Pixmap,
     overlay: Pixmap,
     scale: f32,
+    /// scale of the label overlay (native when an upscaler is on)
+    out_scale: f32,
     /// native screen pixels per point (touch coordinates)
     touch: f32,
     _window: ndk::native_window::NativeWindow,
 }
 
 impl Host {
-    fn new(window: ndk::native_window::NativeWindow, cap: f32) -> Option<(Self, f32)> {
+    fn new(window: ndk::native_window::NativeWindow, cap: f32, upscale: u32) -> Option<(Self, f32)> {
         let (nw, nh) = (window.width().max(1) as u32, window.height().max(1) as u32);
         // fit the design (402 pt wide) to the screen width; very short screens shrink instead of squashing
         let mut touch = nw as f32 / W;
@@ -39,9 +41,13 @@ impl Host {
         // render-quality cap: draw fewer pixels per point and let the compositor scale the buffer up
         let scale = if cap > 0.0 { touch.min(cap) } else { touch };
         let (w, h) = (((W * scale).round() as u32).max(1), ((h_pt * scale).round() as u32).max(1));
-        let (w, h) = if scale >= touch { (nw, nh) } else { (w, h) };
-        let _ = window.set_buffers_geometry(w as i32, h as i32, None);
-        let scale = if scale >= touch { touch } else { w as f32 / W };
+        let low = scale < touch;
+        let up = upscale > 0 && low;
+        let (w, h) = if low { (w, h) } else { (nw, nh) };
+        // plain cap: the compositor stretches the small buffer. Upscaler: keep the native surface, scale ourselves.
+        if low && !up { let _ = window.set_buffers_geometry(w as i32, h as i32, None); } else { let _ = window.set_buffers_geometry(0, 0, None); }
+        let scale = if low { w as f32 / W } else { touch };
+        let (sw, sh) = if up { (nw, nh) } else { (w, h) };
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let raw_window = RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(NonNull::new(window.ptr().as_ptr().cast())?));
         let surface = unsafe {
@@ -52,14 +58,16 @@ impl Host {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: Some(&surface), ..Default::default() })).ok()?;
         log::info!("adapter: {:?}", adapter.get_info());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
-        let mut config = surface.get_default_config(&adapter, w, h)?;
+        let mut config = surface.get_default_config(&adapter, sw, sh)?;
         config.format = config.format.add_srgb_suffix();
         let raw = config.format.remove_srgb_suffix();
         config.view_formats = vec![raw];
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
-        let gpu = Gpu::new(device, queue, config.format, raw, (w, h), scale);
-        let host = Self { surface, config, gpu, content: Pixmap::new(w, h)?, overlay: Pixmap::new(w, h)?, scale, touch, _window: window };
+        let mut gpu = Gpu::new(device, queue, config.format, raw, (w, h), scale);
+        if up { gpu = gpu.with_upscale((nw, nh), upscale - 1, 0.7, true); }
+        let out_scale = if up { touch } else { scale };
+        let host = Self { surface, config, gpu, content: Pixmap::new(w, h)?, overlay: Pixmap::new(sw, sh)?, scale, out_scale, touch, _window: window };
         Some((host, h_pt))
     }
 }
@@ -85,8 +93,9 @@ impl State {
     fn init(&mut self, window: ndk::native_window::NativeWindow) {
         self.host = None;
         let cap = self.app.as_ref().map_or(1.5, |a| a.fx.px_per_pt());
+        let up = self.app.as_ref().map_or(0, |a| a.fx.upscale as u32);
         self.window = Some(window.clone());
-        let Some((host, h_pt)) = Host::new(window, cap) else {
+        let Some((host, h_pt)) = Host::new(window, cap, up) else {
             log::error!("could not create the GPU surface");
             return;
         };
@@ -184,7 +193,7 @@ impl State {
             host.gpu.upload_content(&host.content);
         }
         host.overlay.fill(tiny_skia::Color::TRANSPARENT);
-        app.draw_labels(&mut host.overlay, text, host.scale);
+        app.draw_labels(&mut host.overlay, text, host.out_scale);
         host.gpu.upload_overlay(&host.overlay);
 
         let srgb = frame.texture.create_view(&Default::default());

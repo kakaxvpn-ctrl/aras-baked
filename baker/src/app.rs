@@ -65,7 +65,7 @@ const TOOLS: [(&str, &str); 4] = [
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Act { None, Select(usize), Tool(usize), Dark, ReduceTransparency, ReduceMotion, FxBar, FxConnect, FxSearch, FxMore, FxMenu, FxBubble, FxStrength, FxQuality, FxEdge, FxGlow }
+pub enum Act { None, Select(usize), Tool(usize), Dark, ReduceTransparency, ReduceMotion, FxBar, FxConnect, FxSearch, FxMore, FxMenu, FxBubble, FxStrength, FxQuality, FxEdge, FxGlow, FxUpscale }
 impl Act {
     /// Stable name for the baked-frame player's manifest ("select:3", "tool:1", "dark", "rt", "rm", "").
     pub fn name(self) -> String {
@@ -88,14 +88,15 @@ struct Section { header: &'static str, rows: Vec<Row> }
 
 /// Test switches for the Liquid glass cost: every glass element can be turned off (flat M3 instead).
 #[derive(Clone, Copy, Debug)]
-pub struct Fx { pub bar: bool, pub connect: bool, pub search: bool, pub more: bool, pub menu: bool, pub bubble: bool, pub edge: bool, pub glow: bool, pub strength: u8, pub quality: u8 }
-impl Default for Fx { fn default() -> Self { Self { bar: true, connect: true, search: true, more: true, menu: true, bubble: false, edge: true, glow: true, strength: 4, quality: 1 } } }
+pub struct Fx { pub bar: bool, pub connect: bool, pub search: bool, pub more: bool, pub menu: bool, pub bubble: bool, pub edge: bool, pub glow: bool, pub strength: u8, pub quality: u8, pub upscale: u8 }
+impl Default for Fx { fn default() -> Self { Self { bar: true, connect: true, search: true, more: true, menu: true, bubble: false, edge: true, glow: true, strength: 4, quality: 1, upscale: 0 } } }
 impl Fx {
     pub const STRENGTHS: [u32; 5] = [0, 25, 50, 75, 100];
     /// Render resolution cap, in pixels per point (0 = native). The Android host reads this.
     pub const QUALITY: [f32; 4] = [1.5, 2.0, 2.5, 0.0];
     pub const QUALITY_NAMES: [&'static str; 4] = ["Low", "Medium", "High", "Native"];
     pub fn k(&self) -> f32 { Self::STRENGTHS[self.strength as usize] as f32 / 100.0 }
+    pub const UPSCALE_NAMES: [&'static str; 3] = ["Off", "FSR-style", "Edge-aware"];
     pub fn px_per_pt(&self) -> f32 { Self::QUALITY[self.quality as usize] }
 }
 
@@ -313,6 +314,7 @@ impl App {
             Act::FxSearch => { self.fx.search = !self.fx.search; self.sync_glass(); }
             Act::FxMore => { self.fx.more = !self.fx.more; self.sync_glass(); }
             Act::FxMenu => self.fx.menu = !self.fx.menu,
+            Act::FxUpscale => { self.fx.upscale = (self.fx.upscale + 1) % 3; self.quality_changed = true; }
             Act::FxEdge => self.fx.edge = !self.fx.edge,
             Act::FxGlow => self.fx.glow = !self.fx.glow,
             Act::FxBubble => { self.fx.bubble = !self.fx.bubble; self.sync_glass(); }
@@ -439,6 +441,7 @@ impl App {
                             tg("More button", "Servers tab, top corner", "ellipsis-horizontal-outline", orange, fx.more, Act::FxMore),
                             tg("More menu", "Off = flat menu panel", "radio-button-on-outline", blue, fx.menu, Act::FxMenu),
                             Row { title: "Effect amount".into(), sub: Some("Tap to cycle 0 / 25 / 50 / 75 / 100%".into()), lead: ic("sparkles-outline", purple), trail: Trail::Value(format!("{}%", Fx::STRENGTHS[fx.strength as usize])), act: Act::FxStrength, h: 64.0 },
+                            Row { title: "Upscale".into(), sub: Some("Render low, sharpen up. Text stays crisp".into()), lead: ic("sparkles-outline", teal), trail: Trail::Value(Fx::UPSCALE_NAMES[fx.upscale as usize].to_string()), act: Act::FxUpscale, h: 64.0 },
                             Row { title: "Render quality".into(), sub: Some("Lower = smoother. Phone only".into()), lead: ic("speedometer-outline", orange), trail: Trail::Value(Fx::QUALITY_NAMES[fx.quality as usize].to_string()), act: Act::FxQuality, h: 64.0 },
                         ]
                     } },

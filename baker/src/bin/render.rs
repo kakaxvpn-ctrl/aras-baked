@@ -106,6 +106,31 @@ fn main() {
         save(rig.frame(&mut app), &format!("{tag}-14-flat-connect.png"));
     }
 
+    if args.iter().any(|a| a == "up") {
+        // upscaler comparison: render at 1.5 px/pt, output at S px/pt (labels at full size)
+        let lo = 1.5f32;
+        let (iw, ih) = ((W * lo) as u32, (H * lo) as u32);
+        let (ow, oh) = ((W * S) as u32, (H * S) as u32);
+        for (name, mode) in [("fsr", Some((0u32, 0.7f32))), ("edge", Some((1, 0.7))), ("off", None)] {
+            let mut g = match mode { Some(m) => Headless::new_up((iw, ih), (ow, oh), lo, Some(m)), None => Headless::new((ow, oh), S) };
+            let (cs, ls) = if mode.is_some() { (lo, S) } else { (S, S) };
+            let mut text = Text::new();
+            let mut content = Pixmap::new(if mode.is_some() { iw } else { ow }, if mode.is_some() { ih } else { oh }).unwrap();
+            let mut overlay = Pixmap::new(ow, oh).unwrap();
+            let mut app = App::new(false);
+            app.select_tab(Tab::Servers);
+            app.set_scroll(260.0);
+            settle(&mut app);
+            app.take_content_dirty();
+            app.draw_content(&mut content, &mut text, cs);
+            g.gpu.upload_content(&content);
+            app.draw_labels(&mut overlay, &mut text, ls);
+            g.gpu.upload_overlay(&overlay);
+            g.render(&app.scene, true);
+            save(g.read(), &format!("up-{name}.png"));
+        }
+    }
+
     if frames {
         // connect flow, dark
         let mut app = App::new(true);
