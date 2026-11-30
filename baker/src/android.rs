@@ -76,6 +76,8 @@ impl Host {
 #[derive(Default)]
 struct State {
     host: Option<Host>,
+    prefs_path: Option<std::path::PathBuf>,
+    saved: String,
     window: Option<ndk::native_window::NativeWindow>,
     app: Option<App>,
     text: Option<Text>,
@@ -93,6 +95,14 @@ struct State {
 impl State {
     fn init(&mut self, window: ndk::native_window::NativeWindow) {
         self.host = None;
+        if self.app.is_none() || self.text.is_none() {
+            let mut a = App::new(false);
+            a.fx.quality = 0; // Low by default (1.5 px/pt): the phone is the slow case
+            if let Some(text) = self.prefs_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) { a.load_prefs(&text); }
+            self.saved = a.prefs();
+            self.app = Some(a);
+            self.text = Some(Text::new());
+        }
         let cap = self.app.as_ref().map_or(1.5, |a| a.fx.px_per_pt());
         let up = self.app.as_ref().map_or(0, |a| a.fx.upscale as u32);
         self.window = Some(window.clone());
@@ -101,12 +111,6 @@ impl State {
             return;
         };
         app::set_h(h_pt);
-        if self.app.is_none() || self.text.is_none() {
-            let mut a = App::new(false);
-            a.fx.quality = 0; // Low by default (1.5 px/pt): the phone is the slow case
-            self.app = Some(a);
-            self.text = Some(Text::new());
-        }
         if let Some(a) = &mut self.app { a.diag = host.info.clone(); }
         self.host = Some(host);
         self.dirty = true;
@@ -161,6 +165,11 @@ impl State {
             }
             _ => {}
         }
+        let now_prefs = app.prefs();
+        if now_prefs != self.saved {
+            if let Some(p) = &self.prefs_path { let _ = std::fs::write(p, &now_prefs); }
+            self.saved = now_prefs;
+        }
         self.dirty = true;
         if app.take_quality_changed() { if let Some(w) = self.window.clone() { self.init(w); } }
         InputStatus::Handled
@@ -213,6 +222,7 @@ fn android_main(app: AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("aras"));
     std::panic::set_hook(Box::new(|info| log::error!("panic: {info}")));
     let mut st = State::default();
+    st.prefs_path = app.internal_data_path().map(|d| d.join("settings.txt"));
     let mut quit = false;
     while !quit {
         let timeout = if st.needs_frame() { Some(Duration::ZERO) } else { None };

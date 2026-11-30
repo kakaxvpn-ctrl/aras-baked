@@ -231,6 +231,47 @@ impl App {
         self.content_dirty = true;
     }
 
+    /// Settings worth keeping across launches, as `key=value` lines.
+    pub fn prefs(&self) -> String {
+        let f = &self.fx;
+        let b = |v: bool| if v { 1 } else { 0 };
+        format!("dark={}\nrt={}\nrm={}\ntools={}{}{}{}\nselected={}\nbar={}\nconnect={}\nsearch={}\nmore={}\nmenu={}\nbubble={}\nedge={}\nglow={}\nstrength={}\nquality={}\nupscale={}\n",
+            b(self.dark), b(self.scene.appearance.reduce_transparency), b(self.scene.appearance.reduce_motion),
+            b(self.tools_on[0]), b(self.tools_on[1]), b(self.tools_on[2]), b(self.tools_on[3]), self.selected,
+            b(f.bar), b(f.connect), b(f.search), b(f.more), b(f.menu), b(f.bubble), b(f.edge), b(f.glow), f.strength, f.quality, f.upscale)
+    }
+
+    /// Restores `prefs()` output. Unknown or broken lines are ignored.
+    pub fn load_prefs(&mut self, text: &str) {
+        for line in text.lines() {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let n: usize = v.chars().next().and_then(|c| c.to_digit(10)).unwrap_or(0) as usize;
+            let on = v.trim() == "1";
+            match k {
+                "dark" => self.set_dark(on),
+                "rt" => self.scene.appearance.reduce_transparency = on,
+                "rm" => self.scene.appearance.reduce_motion = on,
+                "tools" => for (i, c) in v.chars().take(4).enumerate() { self.tools_on[i] = c == '1'; },
+                "selected" => if let Ok(i) = v.trim().parse::<usize>() { if i < SERVERS.len() { self.selected = i; } },
+                "bar" => self.fx.bar = on,
+                "connect" => self.fx.connect = on,
+                "search" => self.fx.search = on,
+                "more" => self.fx.more = on,
+                "menu" => self.fx.menu = on,
+                "bubble" => self.fx.bubble = on,
+                "edge" => self.fx.edge = on,
+                "glow" => self.fx.glow = on,
+                "strength" => self.fx.strength = n.min(4) as u8,
+                "quality" => self.fx.quality = n.min(3) as u8,
+                "upscale" => self.fx.upscale = n.min(2) as u8,
+                _ => {}
+            }
+        }
+        self.sync_glass();
+        self.restyle();
+        self.content_dirty = true;
+    }
+
     pub fn sync_glass_pub(&mut self) { self.sync_glass(); }
     pub fn take_quality_changed(&mut self) -> bool { std::mem::take(&mut self.quality_changed) }
 
