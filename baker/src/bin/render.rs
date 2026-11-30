@@ -75,6 +75,9 @@ fn main() {
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-7-settings-scrolled.png"));
 
+        app.fx.edge = false; app.fx.glow = false; app.select_tab(Tab::Servers); app.set_scroll(260.0); settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-15-no-edge.png"));
+        app.fx.edge = true; app.fx.glow = true; app.select_tab(Tab::Settings); app.invalidate_content(); settle(&mut app);
         // liquid glass test section + the bubble tab indicator
         app.set_scroll(700.0);
         settle(&mut app);

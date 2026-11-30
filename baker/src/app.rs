@@ -65,7 +65,7 @@ const TOOLS: [(&str, &str); 4] = [
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Act { None, Select(usize), Tool(usize), Dark, ReduceTransparency, ReduceMotion, FxBar, FxConnect, FxSearch, FxMore, FxMenu, FxBubble, FxStrength, FxQuality }
+pub enum Act { None, Select(usize), Tool(usize), Dark, ReduceTransparency, ReduceMotion, FxBar, FxConnect, FxSearch, FxMore, FxMenu, FxBubble, FxStrength, FxQuality, FxEdge, FxGlow }
 impl Act {
     /// Stable name for the baked-frame player's manifest ("select:3", "tool:1", "dark", "rt", "rm", "").
     pub fn name(self) -> String {
@@ -88,8 +88,8 @@ struct Section { header: &'static str, rows: Vec<Row> }
 
 /// Test switches for the Liquid glass cost: every glass element can be turned off (flat M3 instead).
 #[derive(Clone, Copy, Debug)]
-pub struct Fx { pub bar: bool, pub connect: bool, pub search: bool, pub more: bool, pub menu: bool, pub bubble: bool, pub strength: u8, pub quality: u8 }
-impl Default for Fx { fn default() -> Self { Self { bar: true, connect: true, search: true, more: true, menu: true, bubble: false, strength: 4, quality: 1 } } }
+pub struct Fx { pub bar: bool, pub connect: bool, pub search: bool, pub more: bool, pub menu: bool, pub bubble: bool, pub edge: bool, pub glow: bool, pub strength: u8, pub quality: u8 }
+impl Default for Fx { fn default() -> Self { Self { bar: true, connect: true, search: true, more: true, menu: true, bubble: false, edge: true, glow: true, strength: 4, quality: 1 } } }
 impl Fx {
     pub const STRENGTHS: [u32; 5] = [0, 25, 50, 75, 100];
     /// Render resolution cap, in pixels per point (0 = native). The Android host reads this.
@@ -313,6 +313,8 @@ impl App {
             Act::FxSearch => { self.fx.search = !self.fx.search; self.sync_glass(); }
             Act::FxMore => { self.fx.more = !self.fx.more; self.sync_glass(); }
             Act::FxMenu => self.fx.menu = !self.fx.menu,
+            Act::FxEdge => self.fx.edge = !self.fx.edge,
+            Act::FxGlow => self.fx.glow = !self.fx.glow,
             Act::FxBubble => { self.fx.bubble = !self.fx.bubble; self.sync_glass(); }
             Act::FxStrength => { self.fx.strength = (self.fx.strength + 1) % 5; self.restyle(); }
             Act::FxQuality => { self.fx.quality = (self.fx.quality + 1) % 4; self.quality_changed = true; }
@@ -428,6 +430,8 @@ impl App {
                         let fx = self.fx;
                         let tg = |t: &str, sub: &str, i: &'static str, c: Rgba, on: bool, a: Act| Row { title: t.into(), sub: Some(sub.into()), lead: ic(i, c), trail: Trail::Toggle(on), act: a, h: 64.0 };
                         vec![
+                            tg("Edge fade", "Top/bottom fade under bars (costly)", "contrast-outline", teal, fx.edge, Act::FxEdge),
+                            tg("Backdrop glows", "Soft colour blobs behind glass", "sparkles-outline", orange, fx.glow, Act::FxGlow),
                             tg("Tab bar glass", "Off = flat Material 3 bar", "layers-outline", blue, fx.bar, Act::FxBar),
                             tg("Tab bubble", "Glass drop marks the active tab", "water-outline", teal, fx.bubble, Act::FxBubble),
                             tg("Connect button", "Off = flat filled button", "power-outline", green, fx.connect, Act::FxConnect),
@@ -495,7 +499,8 @@ impl App {
             Tab::Connect => self.content_connect(&mut cv, text),
             _ => {
                 self.content_lists(&mut cv, text);
-                self.scroll_edge(&mut cv);
+                if self.fx.edge { self.scroll_edge(&mut cv); }
+                if self.fx.glow {
                 // soft colour under the floating glass, so it has something to bend and tint
                 cv.glow(40.0, 820.0, 240.0, alpha(self.primary(), 0.34));
                 cv.glow(370.0, 835.0, 240.0, alpha([255, 112, 90, 255], 0.24));
@@ -505,6 +510,7 @@ impl App {
                     // colour right behind the ⋯ button, so its glass has something to bend
                     cv.glow(24.0, 89.0, 90.0, alpha(self.primary(), 0.50));
                     cv.glow(56.0, 112.0, 60.0, alpha([255, 112, 90, 255], 0.40));
+                }
                 }
             }
         }
