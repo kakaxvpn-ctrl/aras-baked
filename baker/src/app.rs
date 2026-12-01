@@ -100,7 +100,12 @@ impl Fx {
     pub fn px_per_pt(&self) -> f32 { Self::QUALITY[self.quality as usize] }
 }
 
+type LayerKey = (u8, bool, bool, bool, u32, u32, u32);
+
 pub struct App {
+    /// Edge fades + colour glows drawn over the lists: static per tab/theme/scale, so rendered once and blended.
+    top_cache: std::cell::RefCell<Option<(LayerKey, Pixmap, Vec<(u32, u32)>)>>,
+    glow_cache: std::cell::RefCell<Option<(LayerKey, Pixmap, Vec<(u32, u32)>)>>,
     pub fx: Fx,
     /// What the host actually renders (set by the Android host): shown in the test section.
     pub diag: String,
@@ -144,7 +149,7 @@ impl App {
         scene.appearance.transparency = 0.12; // more tint: white label on the primary button needs the contrast
         scene.appearance.adapt_to_content = false; // 0.2.6 has no ink read-back: glass follows the scheme
         let mut app = Self {
-            fx: Fx::default(), diag: String::from("desktop"), quality_changed: false, flat_menu: false, bubble: None,
+            top_cache: Default::default(), glow_cache: Default::default(), fx: Fx::default(), diag: String::from("desktop"), quality_changed: false, flat_menu: false, bubble: None,
             scene, tab: Tab::Connect, conn: Conn::Off, dark, selected: 0, tools_on: [false, false, true, false],
             scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, action: None, more: None, menu: None, tab_bar: None, content_dirty: true,
         };
@@ -541,25 +546,51 @@ impl App {
         text.mirror = MIRROR;
         let mut cv = Canvas { pm, s: scale, mirror: MIRROR };
         let (top, bot) = self.bg();
-        cv.rr_vgrad(0.0, 0.0, W, h(), 0.0, top, bot);
+        if top == bot {
+            cv.pm.fill(tiny_skia::Color::from_rgba8(top[0], top[1], top[2], top[3]));
+        } else {
+            cv.rr_vgrad(0.0, 0.0, W, h(), 0.0, top, bot);
+        }
         match self.tab {
             Tab::Connect => self.content_connect(&mut cv, text),
             _ => {
                 self.content_lists(&mut cv, text);
-                if self.fx.edge { self.scroll_edge(&mut cv); }
+                self.draw_top_layer(&mut cv);
+            }
+        }
+    }
+
+    /// Edge fades and glows over the lists. They do not change while scrolling, so they are rendered once into
+    /// their own pixmap and blended: six full-screen radial gradients per frame were ~40 ms.
+    fn draw_top_layer(&self, cv: &mut Canvas) {
+        if !self.fx.edge && !self.fx.glow { return; }
+        let (pw, ph) = (cv.pm.width(), cv.pm.height());
+        let key: LayerKey = (self.tab as u8, self.dark, self.fx.edge, self.fx.glow, pw, ph, 0);
+        let mut slot = self.top_cache.borrow_mut();
+        if slot.as_ref().map_or(true, |(k, _, _)| *k != key) {
+            let Some(mut layer) = Pixmap::new(pw, ph) else { return };
+            {
+                let mut lc = Canvas { pm: &mut layer, s: cv.s, mirror: cv.mirror };
+                if self.fx.edge { self.scroll_edge(&mut lc); }
                 if self.fx.glow {
-                // soft colour under the floating glass, so it has something to bend and tint
-                cv.glow(40.0, 820.0, 240.0, alpha(self.primary(), 0.34));
-                cv.glow(370.0, 835.0, 240.0, alpha([255, 112, 90, 255], 0.24));
-                cv.glow(200.0, 870.0, 200.0, alpha(self.green(), 0.22));
-                cv.glow(360.0, 50.0, 200.0, alpha([255, 184, 0, 255], 0.14));
-                if self.tab == Tab::Servers {
-                    // colour right behind the ⋯ button, so its glass has something to bend
-                    cv.glow(24.0, 89.0, 90.0, alpha(self.primary(), 0.50));
-                    cv.glow(56.0, 112.0, 60.0, alpha([255, 112, 90, 255], 0.40));
-                }
+                    // soft colour under the floating glass, so it has something to bend and tint
+                    lc.glow(40.0, 820.0, 240.0, alpha(self.primary(), 0.34));
+                    lc.glow(370.0, 835.0, 240.0, alpha([255, 112, 90, 255], 0.24));
+                    lc.glow(200.0, 870.0, 200.0, alpha(self.green(), 0.22));
+                    lc.glow(360.0, 50.0, 200.0, alpha([255, 184, 0, 255], 0.14));
+                    if self.tab == Tab::Servers {
+                        // colour right behind the ⋯ button, so its glass has something to bend
+                        lc.glow(24.0, 89.0, 90.0, alpha(self.primary(), 0.50));
+                        lc.glow(56.0, 112.0, 60.0, alpha([255, 112, 90, 255], 0.40));
+                    }
                 }
             }
+            // per row: the span that has any colour, so empty areas are skipped when blending
+            let spans = row_spans(&layer);
+            *slot = Some((key, layer, spans));
+        }
+        if let Some((_, layer, spans)) = slot.as_ref() {
+            blend_over(cv.pm, layer, spans);
         }
     }
 
@@ -621,11 +652,28 @@ impl App {
         text.draw(cv.pm, cv.s, &sub, 0.0, 474.0, W, if matches!(self.conn, Conn::On(_)) { 20.0 } else { 15.0 }, 600, subc, Align::Center);
 
         // a soft, natural colour wash (no hard shapes): warm light top-left, cool light bottom-right, green when connected
-        let k = if self.dark { 0.55 } else { 0.55 };
-        cv.glow(40.0, 60.0, 260.0, alpha([255, 184, 0, 255], 0.22 * k));
-        cv.glow(380.0, 150.0, 240.0, alpha(self.primary(), 0.30 * k));
-        cv.glow(30.0, 790.0, 260.0, alpha(mix(self.primary(), self.green(), self.conn_a), 0.55 * k));
-        cv.glow(380.0, 800.0, 260.0, alpha([255, 112, 90, 255], 0.35 * k));
+        let k = 0.55;
+        // static except for conn_a, so cached (quantised to 1/24 so the fade stays smooth but rarely re-renders)
+        let q = (self.conn_a * 24.0).round() as u32;
+        let (pw, ph) = (cv.pm.width(), cv.pm.height());
+        let key: LayerKey = (9, self.dark, true, true, pw, ph, q);
+        let mut slot = self.glow_cache.borrow_mut();
+        if slot.as_ref().map_or(true, |(kk, _, _)| *kk != key) {
+            if let Some(mut layer) = Pixmap::new(pw, ph) {
+                {
+                    let mut lc = Canvas { pm: &mut layer, s: cv.s, mirror: cv.mirror };
+                    let ca = q as f32 / 24.0;
+                    lc.glow(40.0, 60.0, 260.0, alpha([255, 184, 0, 255], 0.22 * k));
+                    lc.glow(380.0, 150.0, 240.0, alpha(self.primary(), 0.30 * k));
+                    lc.glow(30.0, 790.0, 260.0, alpha(mix(self.primary(), self.green(), ca), 0.55 * k));
+                    lc.glow(380.0, 800.0, 260.0, alpha([255, 112, 90, 255], 0.35 * k));
+                }
+                let spans = row_spans(&layer);
+                *slot = Some((key, layer, spans));
+            }
+        }
+        if let Some((_, layer, spans)) = slot.as_ref() { blend_over(cv.pm, layer, spans); }
+        drop(slot);
         self.draw_server_card(cv, text, self.selected);
 
         // stats
@@ -849,4 +897,36 @@ fn tab_icon(cv: &mut Canvas, t: Tab, cx: f32, cy: f32, c: Rgba, active: bool) {
         (Tab::Settings, false) => "settings-outline", (Tab::Settings, true) => "settings",
     };
     crate::icons::draw_px(cv.pm, name, cx * cv.s, cy * cv.s, 26.0 * cv.s, c);
+}
+
+/// Premultiplied source-over of `src` onto `dst` (same size), only inside each row's `(from, to)` span.
+/// tiny-skia's draw_pixmap takes ~20 ms for a full-screen layer; most of ours is empty.
+fn blend_over(dst: &mut Pixmap, src: &Pixmap, spans: &[(u32, u32)]) {
+    let w = dst.width() as usize;
+    let sd = src.data();
+    let dd = dst.data_mut();
+    for (y, &(a, b)) in spans.iter().enumerate() {
+        let (a, b) = (a as usize, b as usize);
+        if a >= b { continue; }
+        let base = y * w * 4;
+        for (d, s) in dd[base + a * 4..base + b * 4].chunks_exact_mut(4).zip(sd[base + a * 4..base + b * 4].chunks_exact(4)) {
+            let sa = s[3] as u32;
+            if sa == 0 { continue; }
+            if sa == 255 { d.copy_from_slice(s); continue; }
+            let ia = 255 - sa;
+            for k in 0..4 {
+                d[k] = (s[k] as u32 + (((d[k] as u32 * ia + 128) * 257) >> 16)).min(255) as u8;
+            }
+        }
+    }
+}
+
+fn row_spans(layer: &Pixmap) -> Vec<(u32, u32)> {
+    let (pw, ph) = (layer.width() as usize, layer.height() as usize);
+    (0..ph).map(|y| {
+        let row = &layer.data()[y * pw * 4..(y + 1) * pw * 4];
+        let first = row.chunks_exact(4).position(|p| p[3] != 0);
+        let last = row.chunks_exact(4).rposition(|p| p[3] != 0);
+        match (first, last) { (Some(a), Some(b)) => (a as u32, b as u32 + 1), _ => (0, 0) }
+    }).collect()
 }

@@ -9,7 +9,11 @@ const REGULAR: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
 const SEMIBOLD: &[u8] = include_bytes!("../fonts/Inter-SemiBold.ttf");
 const BOLD: &[u8] = include_bytes!("../fonts/Inter-Bold.ttf");
 
+type TileKey = (String, u32, u32, u16, [u8; 4], u8, u32);
+
 pub struct Text {
+    /// Rendered strings. Shaping and rasterising glyphs every frame cost more than everything else in a scroll frame.
+    tiles: std::collections::HashMap<TileKey, Option<(Pixmap, i32)>>,
     fs: FontSystem,
     cache: SwashCache,
     /// Mirror x positions and left/right alignment inside a 402 pt wide design space (RTL design -> LTR).
@@ -29,7 +33,7 @@ impl Text {
             db.load_font_data(f.to_vec());
         }
         db.set_sans_serif_family("Inter");
-        Self { fs: FontSystem::new_with_locale_and_db("en-US".into(), db), cache: SwashCache::new(), mirror: false }
+        Self { tiles: Default::default(), fs: FontSystem::new_with_locale_and_db("en-US".into(), db), cache: SwashCache::new(), mirror: false }
     }
 
     /// Draws `s` inside the box `x..x+w` (points), vertically centred on `yc`.
@@ -41,6 +45,23 @@ impl Text {
         } else {
             (x, align)
         };
+        // Whole-pixel origin, so a string rendered once can be reused at any scroll offset.
+        let lh0 = (size * scale * 1.4).ceil();
+        let (ox, oy) = ((x * scale).round() as i32, (yc * scale - lh0 * 0.5).round() as i32);
+        let al = match align { Align::Left => 0u8, Align::Right => 1, Align::Center => 2, _ => 3 };
+        let key: TileKey = (s.to_string(), scale.to_bits(), size.to_bits(), weight, color, al, w.to_bits());
+        if !self.tiles.contains_key(&key) {
+            if self.tiles.len() > 400 { self.tiles.clear(); }
+            let tile = self.render_tile(s, scale, w, size, weight, color, align);
+            self.tiles.insert(key.clone(), tile);
+        }
+        if let Some(Some((tile, _))) = self.tiles.get(&key) {
+            pm.draw_pixmap(ox, oy, tile.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_tile(&mut self, s: &str, scale: f32, w: f32, size: f32, weight: u16, color: [u8; 4], align: Align) -> Option<(Pixmap, i32)> {
         let attrs = Attrs::new().family(Family::Name("Inter")).weight(Weight(weight));
         // Shrink to fit: a label wider than its box would wrap onto a second line and overprint the row below.
         let mut px = size * scale;
@@ -63,7 +84,9 @@ impl Text {
             line.set_align(Some(align));
         }
         buf.shape_until_scroll(&mut self.fs, false);
-        let (ox, oy) = (x * scale, yc * scale - lh * 0.5);
+        let mut pm = Pixmap::new((w * scale).ceil() as u32 + 4, lh as u32 + 4)?;
+        let pm = &mut pm;
+        let (ox, oy) = (0.0f32, 0.0f32);
         let base = CColor::rgba(color[0], color[1], color[2], color[3]);
         buf.draw(&mut self.fs, &mut self.cache, base, |gx, gy, gw, gh, c| {
             if c.a() == 0 {
@@ -75,5 +98,6 @@ impl Text {
                 pm.fill_rect(r, &p, Transform::identity(), None);
             }
         });
+        Some((std::mem::replace(pm, Pixmap::new(1, 1)?), 0))
     }
 }
