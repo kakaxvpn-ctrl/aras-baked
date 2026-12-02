@@ -78,6 +78,9 @@ fn main() {
         app.fx.edge = false; app.fx.glow = false; app.select_tab(Tab::Servers); app.set_scroll(260.0); settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-15-no-edge.png"));
         app.fx.edge = true; app.fx.glow = true; app.select_tab(Tab::Settings); app.invalidate_content(); settle(&mut app);
+        app.fx.fps = true; app.fps_text = "60 fps  4.1 ms".into(); app.select_tab(Tab::Servers); settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-16-fps.png"));
+        app.fx.fps = false; app.select_tab(Tab::Settings); settle(&mut app);
         // liquid glass test section + the bubble tab indicator
         app.set_scroll(700.0);
         settle(&mut app);

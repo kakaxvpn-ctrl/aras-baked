@@ -65,7 +65,7 @@ const TOOLS: [(&str, &str); 4] = [
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Act { None, Select(usize), Tool(usize), Dark, ReduceTransparency, ReduceMotion, FxBar, FxConnect, FxSearch, FxMore, FxMenu, FxBubble, FxStrength, FxQuality, FxEdge, FxGlow, FxUpscale }
+pub enum Act { None, Select(usize), Tool(usize), Dark, ReduceTransparency, ReduceMotion, FxBar, FxConnect, FxSearch, FxMore, FxMenu, FxBubble, FxStrength, FxQuality, FxEdge, FxGlow, FxUpscale, FxFps }
 impl Act {
     /// Stable name for the baked-frame player's manifest ("select:3", "tool:1", "dark", "rt", "rm", "").
     pub fn name(self) -> String {
@@ -88,8 +88,8 @@ struct Section { header: &'static str, rows: Vec<Row> }
 
 /// Test switches for the Liquid glass cost: every glass element can be turned off (flat M3 instead).
 #[derive(Clone, Copy, Debug)]
-pub struct Fx { pub bar: bool, pub connect: bool, pub search: bool, pub more: bool, pub menu: bool, pub bubble: bool, pub edge: bool, pub glow: bool, pub strength: u8, pub quality: u8, pub upscale: u8 }
-impl Default for Fx { fn default() -> Self { Self { bar: true, connect: true, search: true, more: true, menu: true, bubble: false, edge: true, glow: true, strength: 4, quality: 1, upscale: 0 } } }
+pub struct Fx { pub bar: bool, pub connect: bool, pub search: bool, pub more: bool, pub menu: bool, pub bubble: bool, pub edge: bool, pub glow: bool, pub fps: bool, pub strength: u8, pub quality: u8, pub upscale: u8 }
+impl Default for Fx { fn default() -> Self { Self { bar: true, connect: true, search: true, more: true, menu: true, bubble: false, edge: true, glow: true, fps: false, strength: 4, quality: 1, upscale: 0 } } }
 impl Fx {
     pub const STRENGTHS: [u32; 5] = [0, 25, 50, 75, 100];
     /// Render resolution cap, in pixels per point (0 = native). The Android host reads this.
@@ -109,6 +109,8 @@ pub struct App {
     pub fx: Fx,
     /// What the host actually renders (set by the Android host): shown in the test section.
     pub diag: String,
+    /// "58 fps  4.1 ms", filled in by the host while it is drawing frames; shown when `fx.fps` is on.
+    pub fps_text: String,
     /// Set when the render-quality option changed; the host takes it and rebuilds its buffers.
     quality_changed: bool,
     flat_menu: bool,
@@ -149,7 +151,7 @@ impl App {
         scene.appearance.transparency = 0.12; // more tint: white label on the primary button needs the contrast
         scene.appearance.adapt_to_content = false; // 0.2.6 has no ink read-back: glass follows the scheme
         let mut app = Self {
-            top_cache: Default::default(), glow_cache: Default::default(), fx: Fx::default(), diag: String::from("desktop"), quality_changed: false, flat_menu: false, bubble: None,
+            top_cache: Default::default(), glow_cache: Default::default(), fx: Fx::default(), diag: String::from("desktop"), fps_text: String::new(), quality_changed: false, flat_menu: false, bubble: None,
             scene, tab: Tab::Connect, conn: Conn::Off, dark, selected: 0, tools_on: [false, false, true, false],
             scroll: 0.0, bake: false, hide_selection: false, auto_connect: true, time: 0.0, conn_a: 0.0, sel_x: 0.0, action: None, more: None, menu: None, tab_bar: None, content_dirty: true,
         };
@@ -240,10 +242,10 @@ impl App {
     pub fn prefs(&self) -> String {
         let f = &self.fx;
         let b = |v: bool| if v { 1 } else { 0 };
-        format!("dark={}\nrt={}\nrm={}\ntools={}{}{}{}\nselected={}\nbar={}\nconnect={}\nsearch={}\nmore={}\nmenu={}\nbubble={}\nedge={}\nglow={}\nstrength={}\nquality={}\nupscale={}\n",
+        format!("dark={}\nrt={}\nrm={}\ntools={}{}{}{}\nselected={}\nbar={}\nconnect={}\nsearch={}\nmore={}\nmenu={}\nbubble={}\nedge={}\nglow={}\nfps={}\nstrength={}\nquality={}\nupscale={}\n",
             b(self.dark), b(self.scene.appearance.reduce_transparency), b(self.scene.appearance.reduce_motion),
             b(self.tools_on[0]), b(self.tools_on[1]), b(self.tools_on[2]), b(self.tools_on[3]), self.selected,
-            b(f.bar), b(f.connect), b(f.search), b(f.more), b(f.menu), b(f.bubble), b(f.edge), b(f.glow), f.strength, f.quality, f.upscale)
+            b(f.bar), b(f.connect), b(f.search), b(f.more), b(f.menu), b(f.bubble), b(f.edge), b(f.glow), b(f.fps), f.strength, f.quality, f.upscale)
     }
 
     /// Restores `prefs()` output. Unknown or broken lines are ignored.
@@ -266,6 +268,7 @@ impl App {
                 "bubble" => self.fx.bubble = on,
                 "edge" => self.fx.edge = on,
                 "glow" => self.fx.glow = on,
+                "fps" => self.fx.fps = on,
                 "strength" => self.fx.strength = n.min(4) as u8,
                 "quality" => self.fx.quality = n.min(3) as u8,
                 "upscale" => self.fx.upscale = n.min(3) as u8,
@@ -289,6 +292,8 @@ impl App {
         match self.conn { Conn::Off => 0u32, Conn::Connecting(t) => 1 + (t * 30.0) as u32, Conn::On(_) => 100_000 }.hash(&mut h);
         self.conn_a.to_bits().hash(&mut h);
         self.diag.hash(&mut h);
+        if self.fx.fps { self.fps_text.hash(&mut h); }
+        self.fx.fps.hash(&mut h);
         for id in [self.action, self.more, self.menu, self.tab_bar, self.bubble].into_iter().flatten() {
             if let Some(r) = self.scene.current_frame(id) { (r.x.to_bits(), r.y.to_bits(), r.width.to_bits(), r.height.to_bits()).hash(&mut h); }
         }
@@ -380,6 +385,7 @@ impl App {
             Act::FxMore => { self.fx.more = !self.fx.more; self.sync_glass(); }
             Act::FxMenu => self.fx.menu = !self.fx.menu,
             Act::FxUpscale => { self.fx.upscale = (self.fx.upscale + 1) % 4; self.quality_changed = true; }
+            Act::FxFps => self.fx.fps = !self.fx.fps,
             Act::FxEdge => self.fx.edge = !self.fx.edge,
             Act::FxGlow => self.fx.glow = !self.fx.glow,
             Act::FxBubble => { self.fx.bubble = !self.fx.bubble; self.sync_glass(); }
@@ -497,6 +503,7 @@ impl App {
                         let fx = self.fx;
                         let tg = |t: &str, sub: &str, i: &'static str, c: Rgba, on: bool, a: Act| Row { title: t.into(), sub: Some(sub.into()), lead: ic(i, c), trail: Trail::Toggle(on), act: a, h: 64.0 };
                         vec![
+                            tg("Show FPS", "Frame rate and CPU time per frame", "speedometer-outline", green, fx.fps, Act::FxFps),
                             tg("Edge fade", "Top/bottom fade under bars (costly)", "contrast-outline", teal, fx.edge, Act::FxEdge),
                             tg("Backdrop glows", "Soft colour blobs behind glass", "sparkles-outline", orange, fx.glow, Act::FxGlow),
                             tg("Tab bar glass", "Off = flat Material 3 bar", "layers-outline", blue, fx.bar, Act::FxBar),
@@ -806,6 +813,13 @@ impl App {
         let ink = self.ink();
         let frame = |id: GlassId| self.scene.current_frame(id).unwrap_or_default();
 
+        // FPS readout (test): a small pill in the top-left corner
+        if self.fx.fps && !self.fps_text.is_empty() {
+            let w = 128.0;
+            let x = 12.0;
+            cv.rr(x, 30.0, w, 24.0, 12.0, if self.dark { [0, 0, 0, 170] } else { [20, 24, 36, 190] });
+            text.draw(cv.pm, cv.s, &self.fps_text, x, 42.0, w, 12.0, 600, [255, 255, 255, 255], Align::Center);
+        }
         // toolbar
         let title = match self.tab { Tab::Connect => "Aras", Tab::Servers => "Servers", Tab::Settings => "Settings" };
         text.draw(cv.pm, cv.s, title, 100.0, TOOLBAR_Y + 22.0, W - 200.0, 19.0, 700, ink, Align::Center);

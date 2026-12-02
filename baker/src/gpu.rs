@@ -107,9 +107,10 @@ fn catmull(uv: vec2<f32>) -> vec3<f32> {
 }
 "#;
 
-/// Anime4K "CNN x2 S" (bloc97, MIT; weights from the WebSR repo, MIT): four 3x3 convolutions at the *source*
-/// resolution (RGBA -> 4, then CReLU 8 -> 4 three times). The last layer's 4 channels are a luma residual for the
-/// four sub-pixels of a 2x grid, added on top of the interpolated image. Cheap because it never runs at output size.
+/// UI upscaler: five 3x3 convolutions at the *source* resolution (RGBA -> 8, three times CReLU 16 -> 8, CReLU 16 -> 12),
+/// the Anime4K "CNN" layout (bloc97, MIT) with weights trained from scratch on renders of this app. The last layer's
+/// 12 channels are an RGB residual for the four sub-pixels of a 2x grid, added on top of the clamped Catmull-Rom image.
+/// It never runs at output size.
 const AI_COMMON: &str = r#"
 struct Dims { w: u32, h: u32, enc: u32, pad: u32 };
 @group(0) @binding(0) var<uniform> d: Dims;
@@ -133,34 +134,45 @@ fn enc3(c: vec3<f32>) -> vec3<f32> {
 }
 "#;
 const AI_IN: &str = r#"
+const OG: u32 = 2u;
 @group(0) @binding(3) var src: texture_2d<f32>;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= d.w || id.y >= d.h) { return; }
     let c0 = vec2<i32>(id.xy);
-    var r = vec4<f32>(0.0);
-    for (var i = 0u; i < 9u; i++) {
-        var t = textureLoad(src, clampc(c0 + off(i)), 0);
-        if (d.enc != 0u) { t = vec4<f32>(enc3(t.rgb), t.a); }
-        r += mulk(16u * i, t);
+    for (var o = 0u; o < OG; o++) {
+        var r = vec4<f32>(0.0);
+        for (var i = 0u; i < 9u; i++) {
+            var t = textureLoad(src, clampc(c0 + off(i)), 0);
+            if (d.enc != 0u) { t = vec4<f32>(enc3(t.rgb), t.a); }
+            r += mulk((i * OG + o) * 16u, t);
+        }
+        let bb = 9u * OG * 16u + 4u * o;
+        outb[(id.y * d.w + id.x) * OG + o] = r + vec4<f32>(wts[bb], wts[bb + 1u], wts[bb + 2u], wts[bb + 3u]);
     }
-    r += vec4<f32>(wts[144], wts[145], wts[146], wts[147]);
-    outb[id.y * d.w + id.x] = r;
 }
 "#;
+/// Hidden layers read 8 channels (2 x vec4) as CReLU (-> 4 groups) and write `OG` groups: 2 in the middle, 3 (R, G, B
+/// for the four sub-pixels) in the last layer.
 const AI_MID: &str = r#"
+const IG: u32 = 2u;
 @group(0) @binding(3) var<storage, read> inb: array<vec4<f32>>;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= d.w || id.y >= d.h) { return; }
     let c0 = vec2<i32>(id.xy);
-    var r = vec4<f32>(0.0);
-    for (var i = 0u; i < 9u; i++) {
-        let p = clampc(c0 + off(i));
-        let v = inb[u32(p.y) * d.w + u32(p.x)];
-        r += mulk(16u * i, max(v, vec4<f32>(0.0)));
-        r += mulk(16u * (i + 9u), max(-v, vec4<f32>(0.0)));
+    for (var o = 0u; o < OG; o++) {
+        var r = vec4<f32>(0.0);
+        for (var i = 0u; i < 9u; i++) {
+            let p = clampc(c0 + off(i));
+            let pix = (u32(p.y) * d.w + u32(p.x)) * IG;
+            for (var g = 0u; g < IG; g++) {
+                let v = inb[pix + g];
+                r += mulk(((i * 2u * IG + g) * OG + o) * 16u, max(v, vec4<f32>(0.0)));
+                r += mulk(((i * 2u * IG + IG + g) * OG + o) * 16u, max(-v, vec4<f32>(0.0)));
+            }
+        }
+        let bb = 9u * 2u * IG * OG * 16u + 4u * o;
+        outb[(id.y * d.w + id.x) * OG + o] = r + vec4<f32>(wts[bb], wts[bb + 1u], wts[bb + 2u], wts[bb + 3u]);
     }
-    r += vec4<f32>(wts[288], wts[289], wts[290], wts[291]);
-    outb[id.y * d.w + id.x] = r;
 }
 "#;
 
@@ -263,29 +275,33 @@ impl Gpu {
         self.upload(&self.overlay, pm, self.out_size);
     }
 
-    /// Compute passes of the CNN. Returns the layers and the buffer holding the last layer's output.
+    /// Compute passes of the CNN (see `models/README.md`). Returns the layers and the buffer holding the last layer's
+    /// output: per source pixel, R, G and B residuals (one vec4 each) for the four sub-pixels of the 2x grid.
     fn build_ai(d: &wgpu::Device, queue: &wgpu::Queue, src: &wgpu::TextureView, size: (u32, u32), decode: bool) -> (Ai, wgpu::Buffer) {
-        const W: &[u8] = include_bytes!("../models/anime4k-cnn-2x-s.bin");
+        const W: &[u8] = include_bytes!("../models/ui-cnn-2x.bin");
         let floats: Vec<f32> = W.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-        // per layer: kernels then 4 bias values (layer 1: 144 + 4; the others 288 + 4)
-        let spans = [(0usize, 148usize), (148, 292), (440, 292), (732, 292)];
-        let bytes = (size.0 as u64) * (size.1 as u64) * 16;
-        let mk = |label| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: bytes, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
-        let (a, b) = (mk("aras cnn a"), mk("aras cnn b"));
+        // (start, floats) per layer: kernels [tap][in group][out group] as 4x4 blocks, then the biases
+        let spans = [(0usize, 296usize), (296, 1160), (1456, 1160), (2616, 1160), (3776, 1740)];
+        assert_eq!(floats.len(), 5516, "ui-cnn-2x.bin has the wrong size");
+        let px = (size.0 as u64) * (size.1 as u64);
+        let mk = |label, groups: u64| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: px * 16 * groups, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+        let (a, b, r) = (mk("aras cnn a", 2), mk("aras cnn b", 2), mk("aras cnn r", 3));
         let dims = d.create_buffer(&wgpu::BufferDescriptor { label: Some("aras cnn dims"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let dv: [u32; 4] = [size.0, size.1, decode as u32, 0];
         queue.write_buffer(&dims, 0, unsafe { std::slice::from_raw_parts(dv.as_ptr().cast(), 16) });
-        let in_mod = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("aras cnn in"), source: wgpu::ShaderSource::Wgsl(format!("{AI_COMMON}{AI_IN}").into()) });
-        let mid_mod = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("aras cnn mid"), source: wgpu::ShaderSource::Wgsl(format!("{AI_COMMON}{AI_MID}").into()) });
+        let module = |label, src: String| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let in_mod = module("aras cnn in", format!("{AI_COMMON}{AI_IN}"));
+        let mid_mod = module("aras cnn mid", format!("{AI_COMMON}const OG: u32 = 2u;\n{AI_MID}"));
+        let last_mod = module("aras cnn last", format!("{AI_COMMON}const OG: u32 = 3u;\n{AI_MID}"));
         let mut layers = Vec::new();
         let mut bufs = vec![dims.clone()];
         for (n, (start, len)) in spans.iter().enumerate() {
             let wb = d.create_buffer(&wgpu::BufferDescriptor { label: Some("aras cnn w"), size: (*len as u64) * 4, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             queue.write_buffer(&wb, 0, unsafe { std::slice::from_raw_parts(floats[*start..*start + *len].as_ptr().cast(), len * 4) });
-            let module = if n == 0 { &in_mod } else { &mid_mod };
-            let pipeline = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("aras cnn"), layout: None, module, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
-            // 1: a -> b is wrong for odd layers; ping-pong: L1 -> a, L2 -> b, L3 -> a, L4 -> b
-            let (inp, out) = match n { 1 => (&a, &b), 2 => (&b, &a), 3 => (&a, &b), _ => (&a, &a) };
+            let m = match n { 0 => &in_mod, 4 => &last_mod, _ => &mid_mod };
+            let pipeline = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("aras cnn"), layout: None, module: m, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+            // ping-pong: texture -> a -> b -> a -> b -> r
+            let (inp, out) = match n { 1 => (&a, &b), 2 => (&b, &a), 3 => (&a, &b), 4 => (&b, &r), _ => (&a, &a) };
             let third = if n == 0 { wgpu::BindingResource::TextureView(src) } else { inp.as_entire_binding() };
             let out_buf = if n == 0 { &a } else { out };
             let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -301,7 +317,8 @@ impl Gpu {
             bufs.push(wb);
         }
         bufs.push(a);
-        (Ai { layers, groups: (size.0.div_ceil(8), size.1.div_ceil(8)), _bufs: bufs }, b)
+        bufs.push(b);
+        (Ai { layers, groups: (size.0.div_ceil(8), size.1.div_ceil(8)), _bufs: bufs }, r)
     }
 
     /// Render glass at the internal `size`, then upscale to `out` (the real target) with a sharpening pass.
@@ -318,7 +335,7 @@ impl Gpu {
         let mid_srgb = mid.create_view(&Default::default());
         let mid_raw = if raw_views { mid.create_view(&wgpu::TextureViewDescriptor { format: Some(wgpu::TextureFormat::Rgba8Unorm), ..Default::default() }) } else { mid.create_view(&Default::default()) };
         let ai_mode = mode >= 2;
-        let src_wgsl = if ai_mode { UPSCALE_WGSL.replace("//AI_DECL", "@group(0) @binding(3) var<storage, read> resid: array<vec4<f32>>;\nfn residual(uv: vec2<f32>) -> f32 {\n    // the network's 2x grid (w*2 x h*2), bilinear so any output size works\n    let w = i32(u.src.x); let h = i32(u.src.y);\n    let g = uv * u.src * 2.0 - 0.5;\n    let g0 = floor(g);\n    let f = g - g0;\n    var r = array<f32, 4>(0.0, 0.0, 0.0, 0.0);\n    for (var k = 0; k < 4; k++) {\n        let gx = clamp(i32(g0.x) + (k & 1), 0, w * 2 - 1);\n        let gy = clamp(i32(g0.y) + (k >> 1), 0, h * 2 - 1);\n        let px = resid[u32((gy >> 1) * w + (gx >> 1))];\n        r[k] = px[(gx & 1) + (gy & 1) * 2];\n    }\n    return mix(mix(r[0], r[1], f.x), mix(r[2], r[3], f.x), f.y);\n}").replace("//AI_USE", "    if (u.mode > 1.5) { return vec4<f32>(clamp(col + vec3<f32>(residual(uv)), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0); }") } else { UPSCALE_WGSL.replace("//AI_DECL", "").replace("//AI_USE", "") };
+        let src_wgsl = if ai_mode { UPSCALE_WGSL.replace("//AI_DECL", "@group(0) @binding(3) var<storage, read> resid: array<vec4<f32>>;\nfn residual(uv: vec2<f32>) -> vec3<f32> {\n    // the network's 2x grid (w*2 x h*2), bilinear so any output size works; 3 vec4 (R, G, B) per source pixel\n    let w = i32(u.src.x); let h = i32(u.src.y);\n    let g = uv * u.src * 2.0 - 0.5;\n    let g0 = floor(g);\n    let f = g - g0;\n    var r = array<vec3<f32>, 4>(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));\n    for (var k = 0; k < 4; k++) {\n        let gx = clamp(i32(g0.x) + (k & 1), 0, w * 2 - 1);\n        let gy = clamp(i32(g0.y) + (k >> 1), 0, h * 2 - 1);\n        let base = u32((gy >> 1) * w + (gx >> 1)) * 3u;\n        let sub = (gx & 1) + (gy & 1) * 2;\n        r[k] = vec3<f32>(resid[base][sub], resid[base + 1u][sub], resid[base + 2u][sub]);\n    }\n    return mix(mix(r[0], r[1], f.x), mix(r[2], r[3], f.x), f.y);\n}").replace("//AI_USE", "    if (u.mode > 1.5) { return vec4<f32>(clamp(col + residual(uv), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0); }") } else { UPSCALE_WGSL.replace("//AI_DECL", "").replace("//AI_USE", "") };
         let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("aras upscale"), source: wgpu::ShaderSource::Wgsl(src_wgsl.into()) });
         let pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("aras upscale"), layout: None,

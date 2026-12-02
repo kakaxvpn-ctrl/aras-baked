@@ -79,6 +79,8 @@ struct State {
     prefs_path: Option<std::path::PathBuf>,
     /// last label-layer stamp that was uploaded; the labels are only redrawn when it changes
     ov_stamp: Option<u64>,
+    /// FPS meter: frames and CPU time of the current window
+    meter: Option<(Instant, u32, f64)>,
     win_size: (i32, i32),
     saved: String,
     window: Option<ndk::native_window::NativeWindow>,
@@ -185,7 +187,8 @@ impl State {
     fn redraw(&mut self) {
         let (Some(host), Some(app), Some(text)) = (&mut self.host, &mut self.app, &mut self.text) else { return };
         let now = Instant::now();
-        let dt = self.last.map_or(0.0, |l| (now - l).as_secs_f32()).min(0.05);
+        let gap = self.last.map_or(0.0, |l| (now - l).as_secs_f32());
+        let dt = gap.min(0.05);
         self.last = Some(now);
         if self.fling.abs() > 12.0 && self.down.is_none() {
             app.scroll_by(self.fling * dt);
@@ -193,6 +196,8 @@ impl State {
         } else if self.down.is_none() {
             self.fling = 0.0;
         }
+        // an idle pause is not a slow frame: restart the meter after one
+        if gap > 0.3 || self.meter.is_none() { self.meter = Some((now, 0, 0.0)); }
         self.moving = app.update(dt);
         self.dirty = false;
 
@@ -224,7 +229,17 @@ impl State {
         host.gpu.render_glass(&mut enc, &app.scene, dirty, &srgb);
         host.gpu.draw_overlay(&mut enc, &raw);
         host.gpu.queue.submit([enc.finish()]);
+        let work = now.elapsed().as_secs_f64();
         host.gpu.queue.present(frame);
+        if let Some((t0, n, cpu)) = &mut self.meter {
+            *n += 1;
+            *cpu += work;
+            let el = t0.elapsed().as_secs_f32();
+            if el >= 0.5 && *n >= 3 {
+                app.fps_text = format!("{:.0} fps  {:.1} ms", *n as f32 / el, *cpu * 1000.0 / *n as f64);
+                self.meter = Some((Instant::now(), 0, 0.0));
+            }
+        }
     }
 }
 
