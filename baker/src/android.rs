@@ -66,7 +66,7 @@ impl Host {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
         let mut gpu = Gpu::new(device, queue, config.format, raw, (w, h), scale);
-        if up { gpu = gpu.with_upscale((nw, nh), upscale - 1, 0.7, true); }
+        if up { gpu = gpu.with_upscale((nw, nh), 0.7, true); }
         let out_scale = if up { touch } else { scale };
         let host = Self { surface, config, gpu, content: Pixmap::new(w, h)?, overlay: Pixmap::new(sw, sh)?, scale, out_scale, touch, info: format!("{w}x{h} > {sw}x{sh}{}", if up { " up" } else { "" }), _window: window };
         Some((host, h_pt))

@@ -96,7 +96,7 @@ impl Fx {
     pub const QUALITY: [f32; 4] = [1.5, 2.0, 2.5, 0.0];
     pub const QUALITY_NAMES: [&'static str; 4] = ["Low", "Medium", "High", "Native"];
     pub fn k(&self) -> f32 { Self::STRENGTHS[self.strength as usize] as f32 / 100.0 }
-    pub const UPSCALE_NAMES: [&'static str; 4] = ["Off", "FSR-style", "Edge-aware", "AI (CNN)"];
+    pub const UPSCALE_NAMES: [&'static str; 2] = ["Off", "FSR"];
     pub fn px_per_pt(&self) -> f32 { Self::QUALITY[self.quality as usize] }
 }
 
@@ -271,7 +271,7 @@ impl App {
                 "fps" => self.fx.fps = on,
                 "strength" => self.fx.strength = n.min(4) as u8,
                 "quality" => self.fx.quality = n.min(3) as u8,
-                "upscale" => self.fx.upscale = n.min(3) as u8,
+                "upscale" => self.fx.upscale = n.min(1) as u8,
                 _ => {}
             }
         }
@@ -384,7 +384,7 @@ impl App {
             Act::FxSearch => { self.fx.search = !self.fx.search; self.sync_glass(); }
             Act::FxMore => { self.fx.more = !self.fx.more; self.sync_glass(); }
             Act::FxMenu => self.fx.menu = !self.fx.menu,
-            Act::FxUpscale => { self.fx.upscale = (self.fx.upscale + 1) % 4; self.quality_changed = true; }
+            Act::FxUpscale => { self.fx.upscale = (self.fx.upscale + 1) % 2; self.quality_changed = true; }
             Act::FxFps => self.fx.fps = !self.fx.fps,
             Act::FxEdge => self.fx.edge = !self.fx.edge,
             Act::FxGlow => self.fx.glow = !self.fx.glow,

@@ -131,7 +131,7 @@ fn main() {
             let big = image::imageops::resize(&img, ow, oh, image::imageops::FilterType::Triangle);
             save(big, "up-bilinear.png");
         }
-        for (name, mode) in [("fsr", Some((0u32, 0.7f32))), ("edge", Some((1, 0.7))), ("ai", Some((2, 0.0))), ("off", None)] {
+        for (name, mode) in [("fsr", Some(0.7f32)), ("off", None)] {
             let mut g = match mode { Some(m) => Headless::new_up((iw, ih), (ow, oh), lo, Some(m)), None => Headless::new((ow, oh), S) };
             let (cs, ls) = if mode.is_some() { (lo, S) } else { (S, S) };
             let mut text = Text::new();
