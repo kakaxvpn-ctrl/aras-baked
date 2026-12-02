@@ -2,7 +2,7 @@ name: Build APK
 # cargo-ndk builds libaras.so, Gradle only packages it into an APK and a prerelease "latest" is published.
 on:
   push:
-    branches: [main, clean]
+    branches: [main, clean, ios-ui]
   workflow_dispatch:
 
 permissions:
