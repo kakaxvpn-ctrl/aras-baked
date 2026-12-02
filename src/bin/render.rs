@@ -45,68 +45,59 @@ fn main() {
         let tag = if dark { "dark" } else { "light" };
         let mut app = App::new(dark);
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-1-connect-off.png"));
-
-        // connect: tap the primary button, run past the fake handshake
-        app.tap(p(201.0, 745.0));
-        for _ in 0..70 { app.update(1.0 / 60.0); }
-        save(rig.frame(&mut app), &format!("{tag}-2-connecting.png"));
-        for _ in 0..180 { app.update(1.0 / 60.0); }
+        save(rig.frame(&mut app), &format!("{tag}-1-configs.png"));
+        app.set_scroll(300.0);
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-3-connected.png"));
-
-        // servers, scrolled so rows pass under the glass
-        app.select_tab(Tab::Servers);
-        app.set_scroll(260.0);
-        settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-5-servers-scrolled.png"));
+        save(rig.frame(&mut app), &format!("{tag}-2-configs-scrolled.png"));
         app.set_scroll(0.0);
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-5a-servers.png"));
-        app.tap(p(364.0, 89.0));
+        // slide to connect
+        app.slider_down(p(90.0, 815.0));
+        for i in 0..=10 { app.slider_move(p(90.0 + 18.0 * i as f32, 815.0)); }
+        app.slider_up();
+        for _ in 0..40 { app.update(1.0 / 60.0); }
+        save(rig.frame(&mut app), &format!("{tag}-3-connecting.png"));
+        for _ in 0..200 { app.update(1.0 / 60.0); }
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-5b-servers-menu.png"));
-        app.tap(p(300.0, 600.0));
+        save(rig.frame(&mut app), &format!("{tag}-4-connected.png"));
+        app.tap(p(313.0, 84.0));
         settle(&mut app);
-        app.select_tab(Tab::Settings);
+        save(rig.frame(&mut app), &format!("{tag}-5-menu-add.png"));
+        app.tap(p(100.0, 700.0));
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-6-settings.png"));
-        app.set_scroll(400.0);
+        app.tap(p(364.0, 84.0));
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-7-settings-scrolled.png"));
-
-        app.fx.edge = false; app.fx.glow = false; app.select_tab(Tab::Servers); app.set_scroll(260.0); settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-15-no-edge.png"));
-        app.fx.edge = true; app.fx.glow = true; app.select_tab(Tab::Settings); app.invalidate_content(); settle(&mut app);
-        app.fx.fps = true; app.fps_text = "60 fps  4.1 ms".into(); app.select_tab(Tab::Servers); settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-16-fps.png"));
-        app.fx.fps = false; app.select_tab(Tab::Settings); settle(&mut app);
-        // liquid glass test section + the bubble tab indicator
-        app.set_scroll(700.0);
+        save(rig.frame(&mut app), &format!("{tag}-6-menu-more.png"));
+        app.tap(p(100.0, 700.0));
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-8-fx-section.png"));
-        app.fx.bubble = true; app.sync_glass_pub();
-        app.set_scroll(0.0);
+        app.tap(p(190.0, 147.0));
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-9-bubble-settings.png"));
-        app.select_tab(Tab::Connect);
+        save(rig.frame(&mut app), &format!("{tag}-7-group.png"));
+        app.tap(p(34.0, 84.0));
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-10-bubble-connect.png"));
-        app.select_tab(Tab::Servers);
-        settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-11-bubble-servers.png"));
-        // everything glass off: flat M3
-        app.fx.bar = false; app.fx.connect = false; app.fx.search = false; app.fx.more = false; app.fx.menu = false; app.fx.bubble = false;
+        save(rig.frame(&mut app), &format!("{tag}-8-drawer.png"));
+        for (i, t) in [Tab::PerApp, Tab::Routing, Tab::Logs, Tab::Settings, Tab::About].into_iter().enumerate() {
+            app.select_tab(t);
+            settle(&mut app);
+            save(rig.frame(&mut app), &format!("{tag}-{}-{:?}.png", 9 + i, t));
+            if t == Tab::Settings {
+                app.set_scroll(700.0);
+                settle(&mut app);
+                save(rig.frame(&mut app), &format!("{tag}-14-settings-scrolled.png"));
+                app.set_scroll(1400.0);
+                settle(&mut app);
+                save(rig.frame(&mut app), &format!("{tag}-15-settings-end.png"));
+            }
+        }
+        // glass off: flat fallbacks
+        app.fx.bar = false; app.fx.more = false; app.fx.menu = false;
+        app.select_tab(Tab::Configs);
         app.sync_glass_pub();
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-12-flat-servers.png"));
-        app.tap(p(364.0, 89.0));
+        save(rig.frame(&mut app), &format!("{tag}-16-flat.png"));
+        app.fx.fps = true; app.fps_text = "60 fps  4.1 ms".into();
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-13-flat-menu.png"));
-        app.tap(p(300.0, 700.0));
-        app.select_tab(Tab::Connect);
-        settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-14-flat-connect.png"));
+        save(rig.frame(&mut app), &format!("{tag}-17-fps.png"));
     }
 
     if args.iter().any(|a| a == "up") {
@@ -121,7 +112,7 @@ fn main() {
             let mut content = Pixmap::new(iw, ih).unwrap();
             let mut overlay = Pixmap::new(iw, ih).unwrap();
             let mut app = App::new(false);
-            app.select_tab(Tab::Servers); app.set_scroll(260.0); settle(&mut app); app.take_content_dirty();
+            app.select_tab(Tab::Configs); app.set_scroll(260.0); settle(&mut app); app.take_content_dirty();
             app.draw_content(&mut content, &mut text, lo);
             g.gpu.upload_content(&content);
             app.draw_labels(&mut overlay, &mut text, lo);
@@ -138,7 +129,7 @@ fn main() {
             let mut content = Pixmap::new(if mode.is_some() { iw } else { ow }, if mode.is_some() { ih } else { oh }).unwrap();
             let mut overlay = Pixmap::new(ow, oh).unwrap();
             let mut app = App::new(false);
-            app.select_tab(Tab::Servers);
+            app.select_tab(Tab::Configs);
             app.set_scroll(260.0);
             settle(&mut app);
             app.take_content_dirty();
@@ -159,8 +150,8 @@ fn main() {
         std::fs::create_dir_all(&dir).unwrap();
         let mut n = 0;
         for i in 0..260 {
-            if i == 20 { app.tap(p(201.0, 745.0)); }
-            if i == 180 { app.tap(p(201.0, 745.0)); }
+            if i == 20 { app.slider_down(p(90.0, 815.0)); app.slider_move(p(300.0, 815.0)); app.slider_up(); }
+            if i == 180 { app.slider_down(p(300.0, 815.0)); app.slider_move(p(90.0, 815.0)); app.slider_up(); }
             app.update(1.0 / 60.0);
             rig.frame(&mut app).save(dir.join(format!("{n:04}.png"))).unwrap();
             n += 1;

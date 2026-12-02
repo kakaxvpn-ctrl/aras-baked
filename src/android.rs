@@ -91,6 +91,7 @@ struct State {
     moving: bool,
     /// (glass under the finger, start, dragged)
     down: Option<(Option<GlassId>, Vec2, bool)>,
+    slide: bool,
     finger: Vec2,
     finger_t: Option<Instant>,
     vel: f32,   // pt/s, scroll direction
@@ -140,13 +141,15 @@ impl State {
             MotionAction::Down => {
                 let hit = if app.menu_open() { None } else { app.scene.pointer_down(p) };
                 self.down = Some((hit, p, false));
+                self.slide = app.slider_down(p);
                 self.finger = p;
                 self.finger_t = Some(now);
                 self.vel = 0.0;
                 self.fling = 0.0;
             }
             MotionAction::Move => {
-                if let Some((hit, start, dragged)) = &mut self.down {
+                if self.slide { app.slider_move(p); }
+                else if let Some((hit, start, dragged)) = &mut self.down {
                     app.scene.pointer_move(p);
                     if hit.is_none() {
                         if (p - *start).length() > 10.0 { *dragged = true; }
@@ -165,7 +168,8 @@ impl State {
             }
             MotionAction::Up | MotionAction::Cancel => {
                 app.scene.pointer_up();
-                if let Some((hit, _, dragged)) = self.down.take() {
+                if self.slide { app.slider_up(); self.slide = false; self.down = None; }
+                else if let Some((hit, _, dragged)) = self.down.take() {
                     if !dragged && m.action() == MotionAction::Up { app.activate(p, hit); }
                     if dragged && self.vel.abs() > 250.0 { self.fling = self.vel.clamp(-4500.0, 4500.0); }
                 }

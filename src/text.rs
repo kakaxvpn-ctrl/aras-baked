@@ -14,6 +14,7 @@ type TileKey = (String, u32, u32, u16, [u8; 4], u8, u32);
 pub struct Text {
     /// Rendered strings. Shaping and rasterising glyphs every frame cost more than everything else in a scroll frame.
     tiles: std::collections::HashMap<TileKey, Option<(Pixmap, i32)>>,
+    widths: std::collections::HashMap<(String, u32, u16), f32>,
     fs: FontSystem,
     cache: SwashCache,
     /// Mirror x positions and left/right alignment inside a 402 pt wide design space (RTL design -> LTR).
@@ -33,7 +34,22 @@ impl Text {
             db.load_font_data(f.to_vec());
         }
         db.set_sans_serif_family("Inter");
-        Self { tiles: Default::default(), fs: FontSystem::new_with_locale_and_db("en-US".into(), db), cache: SwashCache::new(), mirror: false }
+        Self { tiles: Default::default(), widths: Default::default(), fs: FontSystem::new_with_locale_and_db("en-US".into(), db), cache: SwashCache::new(), mirror: false }
+    }
+
+    /// Width of `s` in points at `size` / `weight` (cached).
+    pub fn measure(&mut self, s: &str, size: f32, weight: u16) -> f32 {
+        let key = (s.to_string(), size.to_bits(), weight);
+        if let Some(w) = self.widths.get(&key) { return *w; }
+        let attrs = Attrs::new().family(Family::Name("Inter")).weight(Weight(weight));
+        let mut b = Buffer::new(&mut self.fs, Metrics::new(size, (size * 1.4).ceil()));
+        b.set_size(&mut self.fs, None, None);
+        b.set_text(&mut self.fs, s, &attrs, Shaping::Advanced);
+        b.shape_until_scroll(&mut self.fs, false);
+        let w = b.layout_runs().map(|r| r.line_w).fold(0.0_f32, f32::max);
+        if self.widths.len() > 600 { self.widths.clear(); }
+        self.widths.insert(key, w);
+        w
     }
 
     /// Draws `s` inside the box `x..x+w` (points), vertically centred on `yc`.

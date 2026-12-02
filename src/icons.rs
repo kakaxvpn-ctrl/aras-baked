@@ -23,7 +23,8 @@ macro_rules! icons {
 icons!("power", "power-outline", "globe", "globe-outline", "settings", "settings-outline", "search-outline", "chevron-forward",
        "arrow-down", "arrow-up", "shield-checkmark-outline", "git-network-outline", "flash-outline", "swap-horizontal-outline",
        "moon-outline", "contrast-outline", "speedometer-outline", "information-circle-outline", "hardware-chip-outline", "time-outline",
-       "water-outline", "ellipsis-horizontal-outline", "layers-outline", "radio-button-on-outline", "sparkles-outline");
+       "water-outline", "ellipsis-horizontal-outline", "layers-outline", "radio-button-on-outline", "sparkles-outline",
+       "menu-outline", "add-outline", "ellipsis-vertical", "share-social-outline", "create-outline", "trash-outline", "checkmark", "copy-outline", "git-branch-outline", "document-text-outline", "apps-outline", "qr-code-outline", "clipboard-outline", "link-outline", "swap-vertical-outline", "refresh-outline", "lock-closed-outline", "language-outline", "notifications-outline", "wifi-outline", "ban-outline", "rocket-outline", "cloud-download-outline", "server-outline", "terminal-outline", "finger-print-outline", "shuffle-outline", "cut-outline", "eye-outline", "warning-outline", "locate-outline", "code-slash-outline", "paper-plane-outline", "cube-outline", "shield-checkmark", "heart-outline");
 
 /// Draws icon `name` centred on pixel (`cx`, `cy`), `size` pixels square, in colour `c`.
 pub fn draw_px(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, size: f32, c: Rgba) {
