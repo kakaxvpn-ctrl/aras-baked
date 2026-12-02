@@ -58,35 +58,36 @@ macro_rules! flags {
 flags!("DE" => "de", "NL" => "nl", "TR" => "tr", "AE" => "ae", "FI" => "fi", "JP" => "jp", "US" => "us", "FR" => "fr", "GB" => "gb", "SE" => "se", "CA" => "ca", "SG" => "sg");
 
 /// A country flag (flag-icons, MIT, square versions) cropped to a circle, centred on pixel (`cx`, `cy`), `d` pixels across.
+/// The finished round tile (with its hairline) is cached, so a frame only blits it.
 pub fn draw_flag_px(pm: &mut Pixmap, code: &str, cx: f32, cy: f32, d: f32) -> bool {
     let Some(src) = flag_source(code) else { return false };
     let px = d.ceil().max(2.0) as u32;
     let key = (code.to_string(), px);
-    let (x, y) = (cx - px as f32 * 0.5, cy - px as f32 * 0.5);
-    let Some(path) = tiny_skia::PathBuilder::from_circle(cx, cy, px as f32 * 0.5) else { return false };
-    let done = FLAG_TILES.with(|cache| {
+    FLAG_TILES.with(|cache| {
         let mut cache = cache.borrow_mut();
         if !cache.contains_key(&key) {
             let Ok(tree) = usvg::Tree::from_str(src, &usvg::Options::default()) else { return false };
-            let Some(mut tile) = Pixmap::new(px, px) else { return false };
+            let Some(mut flat) = Pixmap::new(px, px) else { return false };
             let k = px as f32 / tree.size().width();
-            resvg::render(&tree, Transform::from_scale(k, k), &mut tile.as_mut());
+            resvg::render(&tree, Transform::from_scale(k, k), &mut flat.as_mut());
+            let Some(mut round) = Pixmap::new(px, px) else { return false };
+            let r = px as f32 * 0.5;
+            let Some(path) = tiny_skia::PathBuilder::from_circle(r, r, r) else { return false };
+            let mut paint = tiny_skia::Paint::default();
+            paint.anti_alias = true;
+            paint.shader = tiny_skia::Pattern::new(flat.as_ref(), tiny_skia::SpreadMode::Pad, tiny_skia::FilterQuality::Bicubic, 1.0, Transform::identity());
+            round.fill_path(&path, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
+            // hairline so pale flags (Japan, Finland) keep their edge
+            let mut edge = tiny_skia::Paint::default();
+            edge.anti_alias = true;
+            edge.set_color_rgba8(0, 0, 0, 36);
+            let stroke = tiny_skia::Stroke { width: (px as f32 * 0.012).max(1.0), ..Default::default() };
+            round.stroke_path(&path, &edge, &stroke, Transform::identity(), None);
             if cache.len() > 128 { cache.clear(); }
-            cache.insert(key.clone(), tile);
+            cache.insert(key.clone(), round);
         }
         let Some(tile) = cache.get(&key) else { return false };
-        let mut paint = tiny_skia::Paint::default();
-        paint.anti_alias = true;
-        paint.shader = tiny_skia::Pattern::new(tile.as_ref(), tiny_skia::SpreadMode::Pad, tiny_skia::FilterQuality::Bicubic, 1.0, Transform::from_translate(x, y));
-        pm.fill_path(&path, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
+        pm.draw_pixmap((cx - px as f32 * 0.5).round() as i32, (cy - px as f32 * 0.5).round() as i32, tile.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
         true
-    });
-    if !done { return false; }
-    // hairline so pale flags (Japan, Finland) keep their edge
-    let mut edge = tiny_skia::Paint::default();
-    edge.anti_alias = true;
-    edge.set_color_rgba8(0, 0, 0, 36);
-    let stroke = tiny_skia::Stroke { width: (px as f32 * 0.012).max(1.0), ..Default::default() };
-    pm.stroke_path(&path, &edge, &stroke, Transform::identity(), None);
-    true
+    })
 }

@@ -278,6 +278,23 @@ impl App {
     }
 
     pub fn sync_glass_pub(&mut self) { self.sync_glass(); }
+    /// Changes whenever the label layer would look different. The host skips redrawing and re-uploading
+    /// the (full-size) label texture while it stays the same, e.g. during a plain scroll.
+    pub fn overlay_stamp(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.tab as u8, self.dark, self.menu_open(), self.selected, self.sel_x.to_bits()).hash(&mut h);
+        let f = &self.fx;
+        (f.bar, f.connect, f.search, f.more, f.menu, f.bubble, f.strength, f.upscale).hash(&mut h);
+        match self.conn { Conn::Off => 0u32, Conn::Connecting(t) => 1 + (t * 30.0) as u32, Conn::On(_) => 100_000 }.hash(&mut h);
+        self.conn_a.to_bits().hash(&mut h);
+        self.diag.hash(&mut h);
+        for id in [self.action, self.more, self.menu, self.tab_bar, self.bubble].into_iter().flatten() {
+            if let Some(r) = self.scene.current_frame(id) { (r.x.to_bits(), r.y.to_bits(), r.width.to_bits(), r.height.to_bits()).hash(&mut h); }
+        }
+        h.finish()
+    }
+
     pub fn take_quality_changed(&mut self) -> bool { std::mem::take(&mut self.quality_changed) }
 
     // ---------- input ----------
@@ -723,14 +740,16 @@ impl App {
     fn content_lists(&self, cv: &mut Canvas, text: &mut Text) {
         let mut y = 128.0 - self.scroll;
         let (left, right) = (16.0, 386.0);
+        let page_h = h();
         for sec in self.sections() {
-            text.draw(cv.pm, cv.s, sec.header, left, y + 10.0, right - left - 12.0, 14.0, 600, self.primary(), Align::Right);
+            if y > -20.0 && y < page_h { text.draw(cv.pm, cv.s, sec.header, left, y + 10.0, right - left - 12.0, 14.0, 600, self.primary(), Align::Right); }
             y += 28.0;
             let total: f32 = sec.rows.iter().map(|r| r.h).sum();
-            cv.rr(left, y, right - left, total, 28.0, self.card());
+            if y < page_h && y + total > -20.0 { cv.rr(left, y, right - left, total, 28.0, self.card()); }
             let n = sec.rows.len();
             for (i, r) in sec.rows.iter().enumerate() {
-                self.draw_row(cv, text, r, y, i + 1 < n);
+                // rows fully off screen are not drawn at all
+                if y + r.h > -8.0 && y < page_h + 8.0 { self.draw_row(cv, text, r, y, i + 1 < n); }
                 y += r.h;
             }
             y += 20.0;

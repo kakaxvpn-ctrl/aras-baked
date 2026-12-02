@@ -77,6 +77,9 @@ impl Host {
 struct State {
     host: Option<Host>,
     prefs_path: Option<std::path::PathBuf>,
+    /// last label-layer stamp that was uploaded; the labels are only redrawn when it changes
+    ov_stamp: Option<u64>,
+    win_size: (i32, i32),
     saved: String,
     window: Option<ndk::native_window::NativeWindow>,
     app: Option<App>,
@@ -106,6 +109,8 @@ impl State {
         let cap = self.app.as_ref().map_or(1.5, |a| a.fx.px_per_pt());
         let up = self.app.as_ref().map_or(0, |a| a.fx.upscale as u32);
         self.window = Some(window.clone());
+        self.win_size = (window.width(), window.height());
+        self.ov_stamp = None;
         let Some((host, h_pt)) = Host::new(window, cap, up) else {
             log::error!("could not create the GPU surface");
             return;
@@ -165,10 +170,12 @@ impl State {
             }
             _ => {}
         }
-        let now_prefs = app.prefs();
-        if now_prefs != self.saved {
-            if let Some(p) = &self.prefs_path { let _ = std::fs::write(p, &now_prefs); }
-            self.saved = now_prefs;
+        if matches!(m.action(), MotionAction::Up | MotionAction::Cancel) {
+            let now_prefs = app.prefs();
+            if now_prefs != self.saved {
+                if let Some(p) = &self.prefs_path { let _ = std::fs::write(p, &now_prefs); }
+                self.saved = now_prefs;
+            }
         }
         self.dirty = true;
         if app.take_quality_changed() { if let Some(w) = self.window.clone() { self.init(w); } }
@@ -203,9 +210,13 @@ impl State {
             app.draw_content(&mut host.content, text, host.scale);
             host.gpu.upload_content(&host.content);
         }
-        host.overlay.fill(tiny_skia::Color::TRANSPARENT);
-        app.draw_labels(&mut host.overlay, text, host.out_scale);
-        host.gpu.upload_overlay(&host.overlay);
+        let stamp = app.overlay_stamp();
+        if self.ov_stamp != Some(stamp) {
+            host.overlay.fill(tiny_skia::Color::TRANSPARENT);
+            app.draw_labels(&mut host.overlay, text, host.out_scale);
+            host.gpu.upload_overlay(&host.overlay);
+            self.ov_stamp = Some(stamp);
+        }
 
         let srgb = frame.texture.create_view(&Default::default());
         let raw = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(host.config.format.remove_srgb_suffix()), ..Default::default() });
@@ -234,7 +245,10 @@ fn android_main(app: AndroidApp) {
                     }
                     MainEvent::TerminateWindow { .. } => { st.host = None; st.window = None; }
                     MainEvent::WindowResized { .. } | MainEvent::RedrawNeeded { .. } | MainEvent::ContentRectChanged { .. } => {
-                        if let Some(w) = app.native_window() { st.init(w); }
+                        // Rebuilding the GPU context is expensive: only do it when the surface really changed size.
+                        if let Some(w) = app.native_window() {
+                            if st.host.is_none() || (w.width(), w.height()) != st.win_size { st.init(w); } else { st.dirty = true; }
+                        }
                     }
                     MainEvent::Destroy => quit = true,
                     _ => {}
