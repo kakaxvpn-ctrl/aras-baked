@@ -1,12 +1,9 @@
-baker/target/
+/target/
 android/.gradle/
 android/build/
 android/app/build/
+android/app/src/main/jniLibs/
 android/local.properties
 *.iml
 .idea/
 .DS_Store
-
-# baked frames are produced by the CI bake job (or: cd baker && cargo run --release --bin bake -- ../android/app/src/main/assets)
-android/app/src/main/assets/frames/
-android/app/src/main/assets/manifest.json

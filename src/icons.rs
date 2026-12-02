@@ -1,5 +1,5 @@
 //! Real vector icons: Ionicons (MIT, iOS-style outline/filled pairs), rendered with resvg and tinted.
-//! The SVGs live in `baker/icons/`; Ionicons' licence is next to them.
+//! The SVGs live in `assets/icons/`; Ionicons' licence is next to them.
 use crate::canvas::Rgba;
 use resvg::{tiny_skia, usvg};
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
@@ -16,7 +16,7 @@ thread_local! {
 macro_rules! icons {
     ($($name:literal),* $(,)?) => {
         fn source(name: &str) -> Option<&'static str> {
-            match name { $($name => Some(include_str!(concat!("../icons/", $name, ".svg"))),)* _ => None }
+            match name { $($name => Some(include_str!(concat!("../assets/icons/", $name, ".svg"))),)* _ => None }
         }
     };
 }
@@ -51,7 +51,7 @@ pub fn draw_px(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, size: f32, c: Rgba
 macro_rules! flags {
     ($($code:literal => $file:literal),* $(,)?) => {
         fn flag_source(code: &str) -> Option<&'static str> {
-            match code { $($code => Some(include_str!(concat!("../flags/", $file, ".svg"))),)* _ => None }
+            match code { $($code => Some(include_str!(concat!("../assets/flags/", $file, ".svg"))),)* _ => None }
         }
     };
 }

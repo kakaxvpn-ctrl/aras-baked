@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "ArasBaked"
+rootProject.name = "ArasLive"
 include(":app")

@@ -1,5 +1,5 @@
 //! Android host: NativeActivity + wgpu (Vulkan) around the same `App` / `Gpu` / `Text` as the desktop window.
-//! No Java or Kotlin code at all: the APK only declares `android.app.NativeActivity` and loads `libaras_demo.so`.
+//! No Java or Kotlin code at all: the APK only declares `android.app.NativeActivity` and loads `libaras.so`.
 //! Render on demand: while nothing moves the loop sleeps in `poll_events(None)`.
 use crate::app::{self, App, W};
 use crate::gpu::Gpu;

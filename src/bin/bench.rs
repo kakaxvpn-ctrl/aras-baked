@@ -1,4 +1,4 @@
-use aras_demo::{app::*, text::Text};
+use aras::{app::*, text::Text};
 use std::time::Instant;
 use tiny_skia::Pixmap;
 fn main() {

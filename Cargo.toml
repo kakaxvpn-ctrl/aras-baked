@@ -1,19 +1,17 @@
 [package]
-name = "aras-demo"
+name = "aras"
 version = "0.1.0"
 edition = "2024"
-description = "ArasClient beta demo: iPhone-style Liquid Glass (liquid-rust) over a hand-drawn Persian UI. Fake data, no Xray core."
+description = "Aras VPN client UI: iPhone-style Liquid Glass (liquid-rust) over a hand-drawn Material 3 interface, all in Rust. Fake data, no VPN core yet."
 
 [dependencies]
 liquid-rust = "0.2.6"
 wgpu = "30.0.1"
 pollster = "1"
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 cosmic-text = "0.14"
 tiny-skia = "0.11"
 resvg = { version = "0.45", default-features = false }
-winit = { version = "0.30.13", optional = true }
-jpeg-encoder = "0.6"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
@@ -23,11 +21,5 @@ log = "0.4"
 raw-window-handle = "0.6"
 
 [lib]
+name = "aras"
 crate-type = ["lib", "cdylib"]
-
-[features]
-window = ["dep:winit"]
-
-[[bin]]
-name = "window"
-required-features = ["window"]

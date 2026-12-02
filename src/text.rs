@@ -5,9 +5,9 @@ use cosmic_text::{Attrs, Buffer, Color as CColor, Family, FontSystem, Metrics, S
 pub use cosmic_text::Align;
 use tiny_skia::{Paint, Pixmap, Rect, Transform};
 
-const REGULAR: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
-const SEMIBOLD: &[u8] = include_bytes!("../fonts/Inter-SemiBold.ttf");
-const BOLD: &[u8] = include_bytes!("../fonts/Inter-Bold.ttf");
+const REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+const SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+const BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.ttf");
 
 type TileKey = (String, u32, u32, u16, [u8; 4], u8, u32);
 

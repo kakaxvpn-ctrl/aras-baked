@@ -1,9 +1,9 @@
 //! Headless renderer: PNG snapshots of every state, and frame sequences for video.
 //!   cargo run --release --bin render -- out_dir            (snapshots)
 //!   cargo run --release --bin render -- out_dir frames     (+ PNG sequences for ffmpeg)
-use aras_demo::app::{App, Tab, H, W};
-use aras_demo::gpu::Headless;
-use aras_demo::text::Text;
+use aras::app::{App, Tab, H, W};
+use aras::gpu::Headless;
+use aras::text::Text;
 use liquid_rust::Vec2;
 use tiny_skia::Pixmap;
 

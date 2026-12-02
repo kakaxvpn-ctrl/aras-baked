@@ -1,36 +1,38 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
-    namespace = "com.aras.baked"
+    namespace = "com.aras.live"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.aras.baked"
-        minSdk = 24
+        applicationId = "com.aras.live"
+        minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2"
+        // always increasing, so a new build installs over the old one
+        versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInt()
+        versionName = "0.4-live"
+        ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    signingConfigs {
+        // A fixed test key (not a secret): every build is signed the same, so updates install over the old one.
+        create("aras") {
+            storeFile = file("../aras-test.jks")
+            storePassword = "arastest123"
+            keyAlias = "aras"
+            keyPassword = "arastest123"
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Debug-signed so the release APK installs directly: use it for the performance test.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("aras")
         }
     }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-    // Frames are already JPEG: storing them uncompressed makes reads faster and the APK barely bigger.
-    androidResources {
-        noCompress += listOf("jpg", "png", "json", "ttf")
-    }
+    // libaras.so is built by cargo-ndk into src/main/jniLibs before Gradle runs.
+    sourceSets.getByName("main").jniLibs.srcDir("src/main/jniLibs")
+    packaging { jniLibs.keepDebugSymbols += "**/*.so" }
 }

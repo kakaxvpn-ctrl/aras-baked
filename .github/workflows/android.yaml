@@ -1,8 +1,8 @@
-name: Build live APK
-# The live Rust renderer (no baked frames): cargo-ndk builds libaras_demo.so, Gradle only packages it.
+name: Build APK
+# cargo-ndk builds libaras.so, Gradle only packages it into an APK and a prerelease "latest" is published.
 on:
   push:
-    branches: [m3-ui]
+    branches: [main, clean]
   workflow_dispatch:
 
 permissions:
@@ -18,18 +18,15 @@ jobs:
         with:
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: baker
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
 
-      - name: Build libaras_demo.so (arm64-v8a)
-        working-directory: baker
+      - name: Build libaras.so (arm64-v8a)
         run: |
           echo "NDK: $ANDROID_NDK_HOME"
-          cargo ndk -t arm64-v8a -o ../android-live/app/src/main/jniLibs build --release --lib --ignore-rust-version
-          ls -la ../android-live/app/src/main/jniLibs/arm64-v8a
+          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib --ignore-rust-version
+          ls -la android/app/src/main/jniLibs/arm64-v8a
 
       - uses: actions/setup-java@v4
         with:
@@ -43,19 +40,19 @@ jobs:
           gradle-version: 8.9
 
       - name: Package APK
-        working-directory: android-live
+        working-directory: android
         run: gradle --no-daemon --stacktrace assembleRelease
 
       - uses: actions/upload-artifact@v4
         with:
-          name: aras-live-apk
-          path: android-live/app/build/outputs/apk/release/*.apk
+          name: aras-apk
+          path: android/app/build/outputs/apk/release/*.apk
 
       - name: Publish release "live-latest"
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: live-latest
-          name: Live build (Rust renderer, no Bake)
+          tag_name: latest
+          name: Latest build
           target_commitish: ${{ github.sha }}
           prerelease: true
-          files: android-live/app/build/outputs/apk/release/*.apk
+          files: android/app/build/outputs/apk/release/*.apk
