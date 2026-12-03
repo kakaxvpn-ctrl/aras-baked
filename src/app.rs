@@ -820,7 +820,6 @@ impl App {
         let mut v: Vec<Item> = vec![];
         match self.tab {
             Tab::Configs => {
-                if matches!(self.conn, Conn::On(_)) { v.push(Item::Status); }
                 for &i in self.order.iter().filter(|&&i| SERVERS[i].group == self.group) { v.push(Item::Card(i, i == self.selected)); }
             }
             Tab::PerApp => {
