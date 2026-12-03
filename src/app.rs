@@ -19,15 +19,16 @@ static H_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(
 pub fn h() -> f32 { f32::from_bits(H_BITS.load(std::sync::atomic::Ordering::Relaxed)) }
 pub fn set_h(v: f32) { H_BITS.store(v.to_bits(), std::sync::atomic::Ordering::Relaxed); }
 
-const HDR_Y: f32 = 62.0;
-const BTN: f32 = 44.0;
-const TRACK_W: f32 = 272.0;
-const TRACK_H: f32 = 50.0;
-const KNOB: f32 = 42.0;
-const DRAWER_W: f32 = 296.0;
-const POP_W: f32 = 240.0;
-const POP_ITEM: f32 = 46.0;
-fn slider_y() -> f32 { h() - 34.0 - TRACK_H }
+const HDR_Y: f32 = 46.0;
+const BTN: f32 = 36.0;
+const TRACK_W: f32 = 316.0;
+const TRACK_H: f32 = 60.0;
+const KNOB: f32 = 60.0;
+const DRAWER_W: f32 = 270.0;
+const POP_W: f32 = 224.0;
+const POP_ITEM: f32 = 40.0;
+const CARD_H: f32 = 80.0;
+fn slider_y() -> f32 { h() - 30.0 - TRACK_H }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab { Configs, PerApp, Routing, Logs, Settings, About }
@@ -172,8 +173,8 @@ enum Item {
 }
 fn item_h(it: &Item) -> f32 {
     match it {
-        Item::Header(_) => 34.0, Item::Card(_) => 104.0, Item::Group(r) => r.iter().map(|r| r.h).sum::<f32>() + 16.0,
-        Item::Segment(..) => 56.0, Item::Status => 128.0, Item::Hero => 200.0, Item::Spacer(h) => *h, Item::Note(_) => 34.0,
+        Item::Header(_) => 30.0, Item::Card(_) => 90.0, Item::Group(r) => r.iter().map(|r| r.h).sum::<f32>() + 16.0,
+        Item::Segment(..) => 50.0, Item::Status => 114.0, Item::Hero => 176.0, Item::Spacer(h) => *h, Item::Note(_) => 30.0,
     }
 }
 
@@ -233,6 +234,10 @@ pub struct App {
     flat_drawer: bool,
     flat_pop: bool,
     btn_gone: bool,
+    hdr_vis: bool,
+    idle: f32,
+    strip: std::cell::RefCell<Option<((u8, bool, u32, u32), Pixmap)>>,
+    strip_stale: std::cell::Cell<bool>,
     drawer_a: f32,
     chip_x: f32,
     chip_w: f32,
@@ -246,9 +251,9 @@ pub struct App {
 fn chip_geom(i: usize) -> (f32, f32) {
     let mut x = 12.0;
     for g in 0..3 {
-        let w = (GROUPS[g].len() + 4) as f32 * 7.7 + 38.0;
+        let w = (GROUPS[g].len() + 4) as f32 * 6.9 + 32.0;
         if g == i { return (x, w); }
-        x += w + 8.0;
+        x += w + 6.0;
     }
     (x, 100.0)
 }
@@ -266,7 +271,7 @@ impl App {
             bypass: false, preset: 0, strategy: 1, rules_on: [true; 5], log_filter: 0, logs_cleared: false,
             scroll: 0.0, auto_connect: true, time: 0.0,
             menu_btn: None, top_cap: None, chip: None, slider: None, drawer: None, pop: None, pop_kind: 0,
-            flat_drawer: false, flat_pop: false, btn_gone: false, drawer_a: 0.0, chip_x: 12.0, chip_w: 100.0, knob: 0.0, drag: false, nudge: 0.0, content_dirty: true,
+            flat_drawer: false, flat_pop: false, btn_gone: false, hdr_vis: true, idle: 1.0, strip: Default::default(), strip_stale: std::cell::Cell::new(true), drawer_a: 0.0, chip_x: 12.0, chip_w: 100.0, knob: 0.0, drag: false, nudge: 0.0, content_dirty: true,
         };
         app.sync_glass();
         let (x, w) = chip_geom(0);
@@ -280,7 +285,7 @@ impl App {
     fn cap_rect(tab: Tab) -> Option<Rect> {
         let n = tab.cap_icons().len();
         if n == 0 { return None; }
-        let w = BTN + (n as f32 - 1.0) * 55.5;
+        let w = BTN + (n as f32 - 1.0) * 46.0;
         Some(Rect::new(W - 12.0 - w, HDR_Y, w, BTN))
     }
     fn slider_rect() -> Rect { Rect::new((W - TRACK_W) * 0.5, slider_y(), TRACK_W, TRACK_H) }
@@ -290,10 +295,10 @@ impl App {
         let c = Self::cap_rect(Tab::Configs).unwrap_or(Self::menu_rect());
         Rect::new(W - 12.0 - POP_W, c.y + c.height + 8.0, POP_W, POP_ITEM * 4.0 + 16.0)
     }
-    fn chip_rect(&self) -> Rect { Rect::new(self.chip_x, 128.0, self.chip_w, 38.0) }
+    fn chip_rect(&self) -> Rect { Rect::new(self.chip_x, 96.0, self.chip_w, 34.0) }
     /// Where the list starts under the pinned header.
-    fn origin(&self) -> f32 { if self.tab == Tab::Configs { 185.0 } else { 130.0 } }
-    fn top_solid(&self) -> f32 { if self.tab == Tab::Configs { 172.0 } else { 116.0 } }
+    fn origin(&self) -> f32 { if self.tab == Tab::Configs { 150.0 } else { 98.0 } }
+    fn top_solid(&self) -> f32 { if self.tab == Tab::Configs { 138.0 } else { 90.0 } }
 
     // ---------- theme ----------
     fn pick(&self, l: Rgba, d: Rgba) -> Rgba { if self.dark { d } else { l } }
@@ -353,16 +358,29 @@ impl App {
         self.flat_pop = false;
         self.btn_gone = false;
         self.pop_kind = 0;
-        if self.fx.more { self.menu_btn = Some(self.scene.add(Glass::new(Self::menu_rect()).shape(Shape::Capsule).material(self.btn_material()).interactive())); }
+        if self.fx.more && self.hdr_vis { self.menu_btn = Some(self.scene.add(Glass::new(Self::menu_rect()).shape(Shape::Capsule).material(self.btn_material()).interactive())); }
         self.build_chrome();
-        self.content_dirty = true;
+        self.dirty();
+    }
+
+    /// Header (menu button, capsule, chip) hides the moment a scroll starts and returns right after it stops.
+    fn set_header(&mut self, vis: bool) {
+        if self.hdr_vis == vis || self.menu_open() { return; }
+        self.hdr_vis = vis;
+        self.dirty();
+        if vis {
+            if self.fx.more && self.menu_btn.is_none() { self.menu_btn = Some(self.scene.add(Glass::new(Self::menu_rect()).shape(Shape::Capsule).material(self.btn_material()).interactive())); }
+            self.build_chrome();
+        } else {
+            for id in [self.menu_btn.take(), self.top_cap.take(), self.chip.take()].into_iter().flatten() { self.scene.remove(id); }
+        }
     }
 
     /// The glass that sits on the page (not the menu button / drawer): header capsule, chip, slide bar.
     fn build_chrome(&mut self) {
         for id in [self.top_cap.take(), self.chip.take(), self.slider.take()].into_iter().flatten() { self.scene.remove(id); }
         let fx = self.fx;
-        if fx.more {
+        if fx.more && self.hdr_vis {
             if let Some(r) = Self::cap_rect(self.tab) {
                 self.top_cap = Some(self.scene.add(Glass::new(r).shape(Shape::Capsule).material(self.btn_material()).interactive()));
             }
@@ -383,7 +401,7 @@ impl App {
         if let Some(m) = self.slider { self.scene.set_material_with(m, self.slider_material(), sp); }
         if let Some(m) = self.drawer { self.scene.set_material_with(m, self.panel_material(), sp); }
         if let Some(m) = self.pop { self.scene.set_material_with(m, self.panel_material(), sp); }
-        self.content_dirty = true;
+        self.dirty();
     }
 
     // ---------- settings persistence ----------
@@ -437,14 +455,15 @@ impl App {
         self.chip_w = w;
         self.sync_glass();
         self.restyle();
-        self.content_dirty = true;
+        self.dirty();
     }
 
+    fn dirty(&mut self) { self.content_dirty = true; self.strip_stale.set(true); }
     pub fn sync_glass_pub(&mut self) { self.sync_glass(); }
     pub fn take_quality_changed(&mut self) -> bool { std::mem::take(&mut self.quality_changed) }
     pub fn take_content_dirty(&mut self) -> bool { std::mem::take(&mut self.content_dirty) }
     /// Forces the next frame to redraw the content layer (after the window or its size changed).
-    pub fn invalidate_content(&mut self) { self.content_dirty = true; }
+    pub fn invalidate_content(&mut self) { self.dirty(); }
     pub fn menu_open(&self) -> bool { self.drawer.is_some() || self.pop.is_some() || self.flat_drawer || self.flat_pop }
 
     /// Changes whenever the label layer would look different. The host skips redrawing and re-uploading
@@ -452,7 +471,7 @@ impl App {
     pub fn overlay_stamp(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (self.tab as u8, self.dark, self.group, self.pop_kind, self.flat_drawer, self.flat_pop, self.log_filter).hash(&mut h);
+        (self.tab as u8, self.dark, self.group, self.pop_kind, self.flat_drawer, self.flat_pop, self.log_filter, self.hdr_vis).hash(&mut h);
         let f = &self.fx;
         (f.bar, f.more, f.menu, f.strength, f.upscale).hash(&mut h);
         match self.conn { Conn::Off => 0u32, Conn::Connecting(t) => 1 + (t * 30.0) as u32, Conn::On(_) => 100_000 }.hash(&mut h);
@@ -470,20 +489,20 @@ impl App {
     pub fn set_dark(&mut self, dark: bool) {
         self.dark = dark;
         self.scene.appearance.dark = dark;
-        self.content_dirty = true;
+        self.dirty();
     }
     pub fn scroll_by(&mut self, dy: f32) { self.set_scroll(self.scroll + dy); }
     pub fn set_scroll(&mut self, y: f32) {
         let max = self.max_scroll();
         let y = y.clamp(0.0, max);
-        if y != self.scroll { self.scroll = y; self.content_dirty = true; }
+        if y != self.scroll { self.scroll = y; self.content_dirty = true; self.idle = 0.0; self.set_header(false); }
     }
     pub fn select_tab(&mut self, t: Tab) {
         if self.drawer.is_some() || self.flat_drawer { self.close_drawer(); }
         if self.tab == t { return; }
         self.tab = t;
         self.scroll = 0.0;
-        self.content_dirty = true;
+        self.dirty();
         self.build_chrome();
     }
     pub fn max_scroll(&self) -> f32 {
@@ -499,13 +518,11 @@ impl App {
         self.activate(p, hit)
     }
 
-    /// Slide-to-connect: finger down on the knob.
+    /// Slide-to-connect: finger down on the left end of the bar (only while off).
     pub fn slider_down(&mut self, p: Vec2) -> bool {
-        if self.tab != Tab::Configs || self.menu_open() { return false; }
+        if self.tab != Tab::Configs || self.menu_open() || !matches!(self.conn, Conn::Off) { return false; }
         let t = Self::slider_rect();
-        let kx = t.x + 4.0 + self.knob * (t.width - 8.0 - KNOB);
-        let ky = t.y + t.height * 0.5;
-        if (p.x - (kx + KNOB * 0.5)).abs() < KNOB * 0.5 + 10.0 && (p.y - ky).abs() < 28.0 { self.drag = true; return true; }
+        if p.x >= t.x && p.x <= t.x + KNOB + 36.0 && p.y >= t.y - 6.0 && p.y <= t.y + t.height + 6.0 { self.drag = true; return true; }
         false
     }
     pub fn slider_move(&mut self, p: Vec2) {
@@ -516,8 +533,7 @@ impl App {
     pub fn slider_up(&mut self) {
         if !self.drag { return; }
         self.drag = false;
-        let on = !matches!(self.conn, Conn::Off);
-        if (!on && self.knob > 0.8) || (on && self.knob < 0.2) { self.toggle_conn(); }
+        if self.knob > 0.8 { self.toggle_conn(); } else if self.knob < 0.05 { self.nudge = 1.0; }
     }
 
     /// Runs a tap's effect. `hit` is what `scene.pointer_down(p)` returned (windowed hosts call
@@ -527,9 +543,9 @@ impl App {
         if self.drawer.is_some() || self.flat_drawer {
             let r = Self::drawer_rect();
             if p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height {
-                if p.y > r.y + r.height - 68.0 { self.select_tab(Tab::About); }
-                else if p.y > r.y + 98.0 {
-                    let i = ((p.y - r.y - 98.0) / 56.0) as usize;
+                if p.y > r.y + r.height - 60.0 { self.select_tab(Tab::About); }
+                else if p.y > r.y + 88.0 {
+                    let i = ((p.y - r.y - 88.0) / 50.0) as usize;
                     if i < NAV.len() { self.select_tab(NAV[i].2); }
                 }
                 return true;
@@ -550,22 +566,22 @@ impl App {
         }
         // 3. header
         let mr = Self::menu_rect();
-        if p.x >= mr.x && p.x <= mr.x + mr.width && p.y >= mr.y && p.y <= mr.y + mr.height { self.open_drawer(); return true; }
-        if let Some(cr) = Self::cap_rect(self.tab) {
+        if self.hdr_vis && p.x >= mr.x && p.x <= mr.x + mr.width && p.y >= mr.y && p.y <= mr.y + mr.height { self.open_drawer(); return true; }
+        if let Some(cr) = Self::cap_rect(self.tab).filter(|_| self.hdr_vis) {
             if p.x >= cr.x && p.x <= cr.x + cr.width && p.y >= cr.y && p.y <= cr.y + cr.height {
                 let n = self.tab.cap_icons().len();
                 let i = (((p.x - cr.x) / cr.width * n as f32) as usize).min(n - 1);
                 match (self.tab, i) {
                     (Tab::Configs, 1) => self.open_pop(1),
                     (Tab::Configs, 2) => self.open_pop(2),
-                    (Tab::Logs, 1) => { self.logs_cleared = true; self.content_dirty = true; }
+                    (Tab::Logs, 1) => { self.logs_cleared = true; self.dirty(); }
                     _ => {}
                 }
                 return true;
             }
         }
         // 4. subscription chips
-        if self.tab == Tab::Configs && p.y >= 124.0 && p.y <= 170.0 {
+        if self.hdr_vis && self.tab == Tab::Configs && p.y >= 90.0 && p.y <= 136.0 {
             for g in 0..3 {
                 let (x, w) = chip_geom(g);
                 if p.x >= x - 3.0 && p.x <= x + w + 3.0 { return self.do_act(Act::Group(g)); }
@@ -574,7 +590,10 @@ impl App {
         // 5. slide bar: a tap only hints at the gesture
         if self.tab == Tab::Configs {
             let s = Self::slider_rect();
-            if p.x >= s.x && p.x <= s.x + s.width && p.y >= s.y && p.y <= s.y + s.height { self.nudge = 1.0; return true; }
+            if p.x >= s.x && p.x <= s.x + s.width && p.y >= s.y && p.y <= s.y + s.height {
+                if matches!(self.conn, Conn::Off) { self.nudge = 1.0; } else { self.toggle_conn(); } // connected: one tap disconnects
+                return true;
+            }
         }
         // 6. content
         let (top, bot) = (self.origin() - 12.0, if self.tab == Tab::Configs { slider_y() - 4.0 } else { h() - 20.0 });
@@ -590,9 +609,9 @@ impl App {
             let ih = item_h(&it);
             if p.y >= y && p.y < y + ih {
                 match &it {
-                    Item::Card(i) if p.y < y + 94.0 && p.x >= 11.0 && p.x <= 391.0 => {
-                        if p.x >= 296.0 && p.y >= y + 55.0 && p.y <= y + 86.0 {
-                            let k = ((p.x - 296.0) / (92.0 / 3.0)) as usize;
+                    Item::Card(i) if p.y < y + CARD_H && p.x >= 12.0 && p.x <= 390.0 => {
+                        if p.x >= 298.0 && p.y >= y + 48.0 && p.y <= y + 76.0 {
+                            let k = ((p.x - 298.0) / 28.0) as usize;
                             return Some([Act::Share(*i), Act::Edit(*i), Act::Delete(*i)][k.min(2)]);
                         }
                         return Some(Act::Select(*i));
@@ -601,7 +620,7 @@ impl App {
                         let mut ry = y;
                         for r in rows { if p.y >= ry && p.y < ry + r.h { return if r.act == Act::None { None } else { Some(r.act) }; } ry += r.h; }
                     }
-                    Item::Segment(segs, _) if p.y < y + 40.0 => {
+                    Item::Segment(segs, _) if p.y < y + 34.0 => {
                         let i = (((p.x - 12.0) / (378.0 / segs.len() as f32)) as usize).min(segs.len() - 1);
                         return Some(segs[i].1);
                     }
@@ -649,7 +668,7 @@ impl App {
             Act::FxQuality => { self.fx.quality = (self.fx.quality + 1) % 4; self.quality_changed = true; }
             Act::FxUpscale => { self.fx.upscale = (self.fx.upscale + 1) % 2; self.quality_changed = true; }
         }
-        self.content_dirty = true;
+        self.dirty();
         true
     }
 
@@ -662,7 +681,7 @@ impl App {
             }
             self.set_scroll(self.scroll);
         }
-        self.content_dirty = true;
+        self.dirty();
     }
 
     // ---------- connection ----------
@@ -672,7 +691,7 @@ impl App {
     }
     fn after_conn_change(&mut self) {
         if let Some(s) = self.slider { self.scene.set_material_with(s, self.slider_material(), Spring::new(0.3, 0.0)); }
-        self.content_dirty = true;
+        self.dirty();
     }
     /// The core reported a working tunnel.
     pub fn set_connected(&mut self) {
@@ -685,11 +704,11 @@ impl App {
     fn open_drawer(&mut self) {
         if self.drawer.is_some() || self.flat_drawer { return; }
         for id in [self.top_cap.take(), self.chip.take(), self.slider.take()].into_iter().flatten() { self.scene.remove(id); }
-        if !self.fx.menu { self.flat_drawer = true; self.content_dirty = true; return; }
+        if !self.fx.menu { self.flat_drawer = true; self.dirty(); return; }
         let r = Self::drawer_rect();
-        let panel = Glass::new(r).shape(Shape::Rounded(50.0)).material(self.panel_material()).z(3);
+        let panel = Glass::new(r).shape(Shape::Rounded(44.0)).material(self.panel_material()).z(3);
         self.drawer = Some(match self.menu_btn { Some(b) => self.scene.morph_from(b, panel, Spring::EMERGE), None => self.scene.add(panel) });
-        self.content_dirty = true;
+        self.dirty();
     }
     fn close_drawer(&mut self) {
         if self.flat_drawer { self.flat_drawer = false; }
@@ -703,14 +722,14 @@ impl App {
             _ => {}
         }
         self.build_chrome();
-        self.content_dirty = true;
+        self.dirty();
     }
     fn open_pop(&mut self, kind: u8) {
         if self.pop.is_some() || self.flat_pop { return; }
         self.pop_kind = kind;
-        if !self.fx.menu { self.flat_pop = true; self.content_dirty = true; return; }
+        if !self.fx.menu { self.flat_pop = true; self.dirty(); return; }
         let r = self.pop_rect();
-        let panel = Glass::new(r).shape(Shape::Rounded(30.0)).material(self.panel_material()).z(3);
+        let panel = Glass::new(r).shape(Shape::Rounded(26.0)).material(self.panel_material()).z(3);
         self.pop = Some(match self.top_cap { Some(c) => self.scene.morph_from(c, panel, Spring::EMERGE), None => self.scene.add(panel) });
     }
     fn close_pop(&mut self) {
@@ -721,7 +740,7 @@ impl App {
             _ => {}
         }
         self.pop_kind = 0;
-        self.content_dirty = true;
+        self.dirty();
     }
 
     // ---------- time ----------
@@ -739,11 +758,17 @@ impl App {
             Conn::On(t) => {
                 let before = t.floor();
                 *t += dt;
-                if t.floor() != before { self.content_dirty = true; moving = true; } // timer + stats tick once a second
+                if t.floor() != before { self.dirty(); moving = true; } // timer + stats tick once a second
             }
             Conn::Off => {}
         }
         if fade_to_connected { self.set_connected(); }
+        // header returns shortly after the scroll (and any fling) has stopped
+        if !self.hdr_vis {
+            self.idle += dt;
+            moving = true;
+            if self.idle > 0.12 { self.set_header(true); }
+        }
         // once the drawer has landed, the menu button under it is not needed (it would shine through the glass)
         if let (Some(d), false) = (self.drawer, self.btn_gone) {
             if let (Some(f), Some(b)) = (self.scene.current_frame(d), self.menu_btn) {
@@ -755,7 +780,7 @@ impl App {
         if (self.drawer_a - target).abs() > 0.004 { self.drawer_a += (target - self.drawer_a) * (1.0 - (-dt * 12.0).exp()); self.content_dirty = true; moving = true; }
         else if self.drawer_a != target { self.drawer_a = target; self.content_dirty = true; }
         // slide knob
-        let kt = if matches!(self.conn, Conn::Off) { 0.0 } else { 1.0 };
+        let kt = 0.0;
         if !self.drag && (self.knob - kt).abs() > 0.002 { self.knob += (kt - self.knob) * (1.0 - (-dt * 12.0).exp()); moving = true; }
         else if !self.drag { self.knob = kt; }
         if self.nudge > 0.0 { self.nudge = (self.nudge - dt * 2.6).max(0.0); moving = true; }
@@ -895,32 +920,32 @@ impl App {
 
     fn draw_item(&self, cv: &mut Canvas, text: &mut Text, it: &Item, y: f32) {
         match it {
-            Item::Header(t) => text.draw(cv.pm, cv.s, t, 28.0, y + 22.0, 320.0, 13.0, 600, self.ink2(), Align::Left),
-            Item::Note(t) => text.draw(cv.pm, cv.s, t, 28.0, y + 10.0, 346.0, 13.0, 400, self.ink2(), Align::Left),
+            Item::Header(t) => text.draw(cv.pm, cv.s, t, 26.0, y + 19.0, 320.0, 12.0, 600, self.ink2(), Align::Left),
+            Item::Note(t) => text.draw(cv.pm, cv.s, t, 26.0, y + 8.0, 346.0, 12.0, 400, self.ink2(), Align::Left),
             Item::Spacer(_) => {}
             Item::Card(i) => self.draw_card(cv, text, *i, y),
             Item::Status => self.draw_status(cv, text, y),
             Item::Hero => {
-                cv.circle(201.0, y + 70.0, 48.0, self.primary());
-                cv.icon("power", 201.0, y + 70.0, 50.0, self.pick([255, 255, 255, 255], [10, 20, 60, 255]));
-                text.draw(cv.pm, cv.s, "Aras", 0.0, y + 140.0, W, 28.0, 700, self.ink(), Align::Center);
-                text.draw(cv.pm, cv.s, "v2.4.0 · Xray-core 1.8.24", 0.0, y + 168.0, W, 15.0, 400, self.ink2(), Align::Center);
+                cv.circle(201.0, y + 56.0, 40.0, self.primary());
+                cv.icon("power", 201.0, y + 56.0, 42.0, self.pick([255, 255, 255, 255], [10, 20, 60, 255]));
+                text.draw(cv.pm, cv.s, "Aras", 0.0, y + 116.0, W, 24.0, 700, self.ink(), Align::Center);
+                text.draw(cv.pm, cv.s, "v2.4.0 · Xray-core 1.8.24", 0.0, y + 142.0, W, 14.0, 400, self.ink2(), Align::Center);
             }
             Item::Segment(segs, sel) => {
                 let n = segs.len() as f32;
                 let sw = 378.0 / n;
-                cv.rr(12.0, y, 378.0, 40.0, 20.0, self.pick([226, 228, 242, 255], [32, 35, 50, 255]));
-                cv.rr(12.0 + 2.0 + *sel as f32 * sw, y + 2.0, sw - 4.0, 36.0, 18.0, self.pick([255, 255, 255, 255], [62, 68, 100, 255]));
+                cv.rr(12.0, y, 378.0, 34.0, 17.0, self.pick([226, 228, 242, 255], [32, 35, 50, 255]));
+                cv.rr(12.0 + 2.0 + *sel as f32 * sw, y + 2.0, sw - 4.0, 30.0, 15.0, self.pick([255, 255, 255, 255], [62, 68, 100, 255]));
                 for (i, (label, _)) in segs.iter().enumerate() {
                     let c = if i == *sel { self.ink() } else { self.ink2() };
-                    text.draw(cv.pm, cv.s, label, 12.0 + i as f32 * sw, y + 20.0, sw, 14.0, 600, c, Align::Center);
+                    text.draw(cv.pm, cv.s, label, 12.0 + i as f32 * sw, y + 17.0, sw, 13.0, 600, c, Align::Center);
                 }
             }
             Item::Group(rows) => {
                 let total: f32 = rows.iter().map(|r| r.h).sum();
-                cv.rr(12.0, y + 1.5, 378.0, total, 24.0, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.05 }));
-                cv.rr(12.0, y, 378.0, total, 24.0, self.card_edge());
-                cv.rr(13.0, y + 1.0, 376.0, total - 2.0, 23.0, self.card());
+                cv.rr(12.0, y + 1.5, 378.0, total, 20.0, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.05 }));
+                cv.rr(12.0, y, 378.0, total, 20.0, self.card_edge());
+                cv.rr(13.0, y + 1.0, 376.0, total - 2.0, 19.0, self.card());
                 let mut ry = y;
                 let n = rows.len();
                 for (i, r) in rows.iter().enumerate() {
@@ -935,145 +960,178 @@ impl App {
         let cy = y + r.h * 0.5;
         let dim = matches!(r.trail, Trail::Badge(_, _, false));
         let text_x = match &r.lead {
-            Lead::None => 28.0,
-            Lead::Dot(c) => { cv.circle(34.0, cy, 3.5, *c); 48.0 }
+            Lead::None => 26.0,
+            Lead::Dot(c) => { cv.circle(32.0, cy, 3.0, *c); 44.0 }
             Lead::Icon(name, c) => {
-                cv.rr(28.0, cy - 18.0, 36.0, 36.0, 11.0, alpha(*c, if self.dark { 0.24 } else { 0.15 }));
-                cv.icon(name, 46.0, cy, 22.0, if self.dark { mix(*c, [255, 255, 255, 255], 0.35) } else { mix(*c, [0, 0, 0, 255], 0.12) });
-                76.0
+                cv.rr(26.0, cy - 16.0, 32.0, 32.0, 10.0, alpha(*c, if self.dark { 0.24 } else { 0.15 }));
+                cv.icon(name, 42.0, cy, 19.0, if self.dark { mix(*c, [255, 255, 255, 255], 0.35) } else { mix(*c, [0, 0, 0, 255], 0.12) });
+                70.0
             }
             Lead::Letter(l, c) => {
-                cv.rr(28.0, cy - 19.0, 38.0, 38.0, 12.0, *c);
-                text.draw(cv.pm, cv.s, l, 28.0, cy, 38.0, 18.0, 700, [255, 255, 255, 255], Align::Center);
-                78.0
+                cv.rr(26.0, cy - 17.0, 34.0, 34.0, 10.0, *c);
+                text.draw(cv.pm, cv.s, l, 26.0, cy, 34.0, 16.0, 700, [255, 255, 255, 255], Align::Center);
+                72.0
             }
         };
-        let rt = 372.0;
+        let rt = 374.0;
         let mut right = rt;
         match &r.trail {
             Trail::None => {}
             Trail::Toggle(on) => {
-                let (w, hh) = (51.0, 31.0);
+                let (w, hh) = (46.0, 28.0);
                 let x = rt - w;
                 cv.rr(x, cy - hh * 0.5, w, hh, hh * 0.5, if *on { self.primary() } else { self.pick([214, 216, 230, 255], [58, 61, 80, 255]) });
                 let kx = if *on { x + w - hh * 0.5 } else { x + hh * 0.5 };
-                cv.circle(kx, cy + 1.0, 13.5, alpha([0, 0, 0, 255], 0.12));
-                cv.circle(kx, cy, 13.5, [255, 255, 255, 255]);
-                right = x - 12.0;
+                cv.circle(kx, cy + 1.0, 12.0, alpha([0, 0, 0, 255], 0.12));
+                cv.circle(kx, cy, 12.0, [255, 255, 255, 255]);
+                right = x - 10.0;
             }
             Trail::Value(v) => {
-                let w = text.measure(v, 15.0, 400);
-                text.draw(cv.pm, cv.s, v, rt - 220.0, cy, 220.0, 15.0, 400, self.ink2(), Align::Right);
-                right = rt - w - 12.0;
+                let w = text.measure(v, 14.0, 400);
+                text.draw(cv.pm, cv.s, v, rt - 220.0, cy, 220.0, 14.0, 400, self.ink2(), Align::Right);
+                right = rt - w - 10.0;
             }
             Trail::ValueChevron(v) => {
-                let w = text.measure(v, 15.0, 400);
-                text.draw(cv.pm, cv.s, v, rt - 24.0 - 200.0, cy, 200.0, 15.0, 400, self.ink2(), Align::Right);
-                cv.icon("chevron-forward", rt - 7.0, cy, 15.0, alpha(self.ink2(), 0.7));
-                right = rt - 24.0 - w - 12.0;
+                let w = text.measure(v, 14.0, 400);
+                text.draw(cv.pm, cv.s, v, rt - 22.0 - 200.0, cy, 200.0, 14.0, 400, self.ink2(), Align::Right);
+                cv.icon("chevron-forward", rt - 6.0, cy, 13.0, alpha(self.ink2(), 0.7));
+                right = rt - 22.0 - w - 10.0;
             }
-            Trail::Chevron => { cv.icon("chevron-forward", rt - 7.0, cy, 15.0, alpha(self.ink2(), 0.7)); right = rt - 28.0; }
-            Trail::Check(on) => { if *on { cv.icon("checkmark", rt - 8.0, cy, 24.0, self.primary()); } right = rt - 32.0; }
+            Trail::Chevron => { cv.icon("chevron-forward", rt - 6.0, cy, 13.0, alpha(self.ink2(), 0.7)); right = rt - 24.0; }
+            Trail::Check(on) => { if *on { cv.icon("checkmark", rt - 8.0, cy, 21.0, self.primary()); } right = rt - 28.0; }
             Trail::Badge(t, c, on) => {
                 let (bg, fg) = self.pill(*c);
-                let w = text.measure(t, 13.0, 700) + 24.0;
+                let w = text.measure(t, 12.0, 700) + 20.0;
                 let k = if *on { 1.0 } else { 0.4 };
-                cv.rr(rt - w, cy - 13.0, w, 26.0, 13.0, alpha(bg, k));
-                text.draw(cv.pm, cv.s, t, rt - w, cy, w, 13.0, 700, alpha(fg, k), Align::Center);
-                right = rt - w - 12.0;
+                cv.rr(rt - w, cy - 11.0, w, 22.0, 11.0, alpha(bg, k));
+                text.draw(cv.pm, cv.s, t, rt - w, cy, w, 12.0, 700, alpha(fg, k), Align::Center);
+                right = rt - w - 10.0;
             }
         }
         let tcol = if dim { self.ink2() } else { self.ink() };
-        let (ty, sy) = if r.sub.is_some() { (cy - 10.0, cy + 11.0) } else { (cy, cy) };
+        let (ty, sy) = if r.sub.is_some() { (cy - 9.0, cy + 10.0) } else { (cy, cy) };
         let small = r.h < 40.0;
-        text.draw(cv.pm, cv.s, &r.title, text_x, ty, (right - text_x).max(40.0), if small { 12.5 } else { 16.5 }, if small { 400 } else { 600 }, tcol, Align::Left);
-        if let Some(sub) = &r.sub { text.draw(cv.pm, cv.s, sub, text_x, sy, (right - text_x).max(40.0), 13.0, 400, self.ink2(), Align::Left); }
-        if separator && !small { cv.rr(text_x, y + r.h - 0.5, 378.0 + 12.0 - 16.0 - text_x, 0.7, 0.0, self.sep()); }
+        text.draw(cv.pm, cv.s, &r.title, text_x, ty, (right - text_x).max(40.0), if small { 12.0 } else { 15.0 }, if small { 400 } else { 600 }, tcol, Align::Left);
+        if let Some(sub) = &r.sub { text.draw(cv.pm, cv.s, sub, text_x, sy, (right - text_x).max(40.0), 12.0, 400, self.ink2(), Align::Left); }
+        if separator && !small { cv.rr(text_x, y + r.h - 0.5, 374.0 - text_x, 0.7, 0.0, self.sep()); }
     }
 
     fn draw_card(&self, cv: &mut Canvas, text: &mut Text, i: usize, y: f32) {
         let s = &SERVERS[i];
         let sel = i == self.selected;
-        let (x, w, hh, r) = (11.0, 380.0, 94.0, 28.0);
-        cv.rr(x, y + 2.0, w, hh, r, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.07 }));
+        let (x, w, hh, r) = (12.0, 378.0, CARD_H, 22.0);
+        cv.rr(x, y + 1.5, w, hh, r, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.07 }));
         if sel {
             cv.rr(x, y, w, hh, r, self.primary());
-            cv.rr(x + 2.5, y + 2.5, w - 5.0, hh - 5.0, r - 2.5, self.card_sel());
+            cv.rr(x + 2.0, y + 2.0, w - 4.0, hh - 4.0, r - 2.0, self.card_sel());
         } else {
             cv.rr(x, y, w, hh, r, self.card_edge());
             cv.rr(x + 1.0, y + 1.0, w - 2.0, hh - 2.0, r - 1.0, self.card());
         }
         // flag with a soft ring
-        cv.circle(52.0, y + 47.0, 25.5, self.pick([224, 226, 240, 255], [46, 49, 66, 255]));
-        if !cv.flag(s.code, 52.0, y + 47.0, 45.0) {
-            cv.circle(52.0, y + 47.0, 22.5, s.hue);
-            text.draw(cv.pm, cv.s, s.code, 29.5, y + 47.0, 45.0, 15.0, 700, [255, 255, 255, 255], Align::Center);
+        let (fx, fy) = (46.0, y + hh * 0.5);
+        cv.circle(fx, fy, 21.5, self.pick([224, 226, 240, 255], [46, 49, 66, 255]));
+        if !cv.flag(s.code, fx, fy, 38.0) {
+            cv.circle(fx, fy, 19.0, s.hue);
+            text.draw(cv.pm, cv.s, s.code, fx - 19.0, fy, 38.0, 13.0, 700, [255, 255, 255, 255], Align::Center);
         }
-        text.draw(cv.pm, cv.s, s.name, 88.0, y + 25.0, 205.0, 19.0, 700, if sel { self.primary() } else { self.ink() }, Align::Left);
-        text.draw(cv.pm, cv.s, s.host, 88.0, y + 47.0, 205.0, 15.0, 400, self.ink2(), Align::Left);
+        text.draw(cv.pm, cv.s, s.name, 78.0, y + 19.0, 212.0, 16.5, 700, if sel { self.primary() } else { self.ink() }, Align::Left);
+        text.draw(cv.pm, cv.s, s.host, 78.0, y + 38.0, 212.0, 12.5, 400, self.ink2(), Align::Left);
         // tags
-        let mut tx = 88.0;
+        let mut tx = 78.0;
         for (k, t) in [s.proto, s.transport, s.security].into_iter().enumerate() {
             if t.is_empty() { continue; }
             let c = if k == 0 { Self::proto_color(t) } else { [110, 114, 130, 255] };
             let (bg, fg) = self.pill(c);
-            let tw = text.measure(t, 13.0, 600);
-            cv.rr(tx, y + 61.0, tw + 20.0, 22.0, 11.0, if sel && k > 0 { alpha(bg, 0.8) } else { bg });
-            text.draw(cv.pm, cv.s, t, tx, y + 72.0, tw + 20.0, 13.0, 600, fg, Align::Center);
-            tx += tw + 20.0 + 7.0;
+            let tw = text.measure(t, 11.5, 600);
+            cv.rr(tx, y + 50.0, tw + 16.0, 20.0, 10.0, if sel && k > 0 { alpha(bg, 0.8) } else { bg });
+            text.draw(cv.pm, cv.s, t, tx, y + 60.0, tw + 16.0, 11.5, 600, fg, Align::Center);
+            tx += tw + 16.0 + 6.0;
         }
         // ping pill
         let label = if s.ping == 0 { "timeout".to_string() } else { format!("{} ms", s.ping) };
-        let pc = Self::ping_color(s.ping);
-        let (bg, fg) = self.pill(pc);
-        let pw = text.measure(&label, 15.0, 700) + 38.0;
-        cv.rr(375.0 - pw, y + 15.0, pw, 25.0, 12.5, bg);
-        cv.circle(375.0 - pw + 13.0, y + 27.5, 3.6, fg);
-        text.draw(cv.pm, cv.s, &label, 375.0 - pw + 22.0, y + 27.5, pw - 20.0, 15.0, 700, fg, Align::Left);
+        let (bg, fg) = self.pill(Self::ping_color(s.ping));
+        let pw = text.measure(&label, 13.0, 700) + 32.0;
+        cv.rr(378.0 - pw, y + 12.0, pw, 22.0, 11.0, bg);
+        cv.circle(378.0 - pw + 11.0, y + 23.0, 3.2, fg);
+        text.draw(cv.pm, cv.s, &label, 378.0 - pw + 19.0, y + 23.0, pw - 17.0, 13.0, 700, fg, Align::Left);
         // share / edit / delete: a flat glass-like capsule on the card (glass stays on the functional layer)
-        cv.rr(296.0, y + 57.0, 92.0, 31.0, 15.5, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.08 }));
-        cv.rr(295.5, y + 55.0, 93.0, 32.0, 16.0, self.pick([226, 228, 240, 255], [60, 64, 86, 255]));
-        cv.rr_vgrad(296.5, y + 56.0, 91.0, 30.0, 15.0, self.pick([255, 255, 255, 255], [50, 54, 76, 255]), self.pick([238, 239, 246, 255], [38, 41, 60, 255]));
+        cv.rr(298.0, y + 49.0, 84.0, 28.0, 14.0, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.08 }));
+        cv.rr(297.5, y + 47.5, 85.0, 29.0, 14.5, self.pick([226, 228, 240, 255], [60, 64, 86, 255]));
+        cv.rr_vgrad(298.5, y + 48.5, 83.0, 27.0, 13.5, self.pick([255, 255, 255, 255], [50, 54, 76, 255]), self.pick([238, 239, 246, 255], [38, 41, 60, 255]));
         for (k, n) in ["share-social-outline", "create-outline", "trash-outline"].into_iter().enumerate() {
-            cv.icon(n, 313.5 + k as f32 * 28.0, y + 71.0, 19.0, self.pick([40, 42, 52, 255], [225, 227, 240, 255]));
+            cv.icon(n, 312.0 + k as f32 * 28.0, y + 62.0, 17.0, self.pick([40, 42, 52, 255], [225, 227, 240, 255]));
         }
     }
 
     fn draw_status(&self, cv: &mut Canvas, text: &mut Text, y: f32) {
         let Conn::On(t) = self.conn else { return };
         let g = self.green();
-        cv.rr(12.0, y + 1.5, 378.0, 118.0, 26.0, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.05 }));
-        cv.rr(12.0, y, 378.0, 118.0, 26.0, self.card_edge());
-        cv.rr(13.0, y + 1.0, 376.0, 116.0, 25.0, self.card());
-        cv.circle(52.0, y + 36.0, 22.0, alpha(g, 0.16));
-        cv.icon("shield-checkmark", 52.0, y + 36.0, 24.0, g);
-        text.draw(cv.pm, cv.s, "Connected", 86.0, y + 28.0, 160.0, 18.0, 700, g, Align::Left);
-        text.draw(cv.pm, cv.s, SERVERS[self.selected].name, 86.0, y + 50.0, 190.0, 14.0, 400, self.ink2(), Align::Left);
+        cv.rr(12.0, y + 1.5, 378.0, 102.0, 22.0, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.05 }));
+        cv.rr(12.0, y, 378.0, 102.0, 22.0, self.card_edge());
+        cv.rr(13.0, y + 1.0, 376.0, 100.0, 21.0, self.card());
+        cv.circle(46.0, y + 31.0, 18.0, alpha(g, 0.16));
+        cv.icon("shield-checkmark", 46.0, y + 31.0, 20.0, g);
+        text.draw(cv.pm, cv.s, "Connected", 74.0, y + 24.0, 160.0, 16.0, 700, g, Align::Left);
+        text.draw(cv.pm, cv.s, SERVERS[self.selected].name, 74.0, y + 43.0, 190.0, 12.5, 400, self.ink2(), Align::Left);
         let s = t as u32 + 754;
-        text.draw(cv.pm, cv.s, &format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), 250.0, y + 36.0, 122.0, 17.0, 600, self.ink(), Align::Right);
-        cv.rr(28.0, y + 76.0, 346.0, 0.7, 0.0, self.sep());
+        text.draw(cv.pm, cv.s, &format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), 250.0, y + 31.0, 124.0, 15.0, 600, self.ink(), Align::Right);
+        cv.rr(26.0, y + 64.0, 348.0, 0.7, 0.0, self.sep());
         let dl = 12.4 + 3.1 * (t * 0.9).sin();
         let ul = 1.8 + 0.6 * (t * 1.3).cos();
         for (k, (n, v, c)) in [("arrow-down", dl, g), ("arrow-up", ul, self.primary())].into_iter().enumerate() {
-            let x = 28.0 + k as f32 * 173.0;
-            cv.icon(n, x + 9.0, y + 98.0, 18.0, c);
-            text.draw(cv.pm, cv.s, &format!("{v:.1} MB/s"), x + 26.0, y + 98.0, 140.0, 16.0, 600, self.ink(), Align::Left);
+            let x = 26.0 + k as f32 * 174.0;
+            cv.icon(n, x + 8.0, y + 83.0, 16.0, c);
+            text.draw(cv.pm, cv.s, &format!("{v:.1} MB/s"), x + 24.0, y + 83.0, 140.0, 14.0, 600, self.ink(), Align::Left);
         }
     }
 
     // ---------- layer 1: content ----------
+    /// The whole list is drawn once into a tall strip (`strip`) and kept; a scroll frame is then a row copy.
+    /// The strip is redrawn only when the data changes (`dirty()`), never because of scrolling.
     pub fn draw_content(&self, pm: &mut Pixmap, text: &mut Text, scale: f32) {
         text.mirror = false;
-        let mut cv = Canvas { pm, s: scale, mirror: false };
         let b = self.bg();
-        cv.pm.fill(tiny_skia::Color::from_rgba8(b[0], b[1], b[2], b[3]));
-        let mut y = self.origin() - self.scroll;
-        let page_h = h();
-        for it in self.items() {
-            let ih = item_h(&it);
-            if y + ih > -10.0 && y < page_h + 10.0 { self.draw_item(&mut cv, text, &it, y); }
-            y += ih;
+        pm.fill(tiny_skia::Color::from_rgba8(b[0], b[1], b[2], b[3]));
+        let (pw, ph) = (pm.width(), pm.height());
+        let items = self.items();
+        let total: f32 = items.iter().map(item_h).sum();
+        let strip_h = (total * scale).ceil() as u32 + 1;
+        if (pw as u64) * (strip_h as u64) * 4 <= 64_000_000 {
+            let key = (self.tab as u8, self.dark, pw, strip_h);
+            let mut slot = self.strip.borrow_mut();
+            if self.strip_stale.replace(false) || slot.as_ref().map_or(true, |(k, _)| *k != key) {
+                let mut sp = match slot.take() { Some((_, p)) if p.width() == pw && p.height() == strip_h => p, _ => Pixmap::new(pw, strip_h).expect("strip") };
+                sp.fill(tiny_skia::Color::from_rgba8(b[0], b[1], b[2], b[3]));
+                {
+                    let mut c = Canvas { pm: &mut sp, s: scale, mirror: false };
+                    let mut y = 0.0;
+                    for it in &items { self.draw_item(&mut c, text, it, y); y += item_h(it); }
+                }
+                *slot = Some((key, sp));
+            }
+            if let Some((_, sp)) = slot.as_ref() {
+                let oy = ((self.origin() - self.scroll) * scale).round() as i32;
+                let (r0, r1) = (oy.max(0), (oy + strip_h as i32).min(ph as i32));
+                let rb = pw as usize * 4;
+                let dst = pm.data_mut();
+                let src = sp.data();
+                for r in r0..r1 {
+                    let s0 = (r - oy) as usize * rb;
+                    let d0 = r as usize * rb;
+                    dst[d0..d0 + rb].copy_from_slice(&src[s0..s0 + rb]);
+                }
+            }
+        } else {
+            let mut cv = Canvas { pm, s: scale, mirror: false };
+            let mut y = self.origin() - self.scroll;
+            for it in &items {
+                let ih = item_h(it);
+                if y + ih > -10.0 && y < h() + 10.0 { self.draw_item(&mut cv, text, it, y); }
+                y += ih;
+            }
         }
+        let mut cv = Canvas { pm, s: scale, mirror: false };
         self.draw_edge(&mut cv);
         if self.drawer_a > 0.01 {
             cv.rr(0.0, 0.0, W, h(), 0.0, [0, 0, 0, (self.drawer_a * 0.30 * 255.0) as u8]);
@@ -1085,7 +1143,7 @@ impl App {
     fn draw_edge(&self, cv: &mut Canvas) {
         if !self.fx.edge { return; }
         let (pw, ph) = (cv.pm.width(), cv.pm.height());
-        let key: LayerKey = (if self.tab == Tab::Configs { 1 } else { 0 }, self.dark, true, pw, ph);
+        let key: LayerKey = ((if self.tab == Tab::Configs { 1 } else { 0 }) | if self.hdr_vis { 2 } else { 0 }, self.dark, true, pw, ph);
         let mut slot = self.top_cache.borrow_mut();
         if slot.as_ref().map_or(true, |(k, _, _)| *k != key) {
             let Some(mut layer) = Pixmap::new(pw, ph) else { return };
@@ -1093,12 +1151,12 @@ impl App {
                 let mut lc = Canvas { pm: &mut layer, s: cv.s, mirror: false };
                 let bg = self.bg();
                 let clear = [bg[0], bg[1], bg[2], 0];
-                let ts = self.top_solid();
+                let ts = if self.hdr_vis { self.top_solid() } else { 36.0 };
                 lc.rr(0.0, 0.0, W, ts, 0.0, bg);
-                lc.rr_vgrad(0.0, ts, W, 26.0, 0.0, bg, clear);
-                let y0 = if self.tab == Tab::Configs { slider_y() - 34.0 } else { h() - 56.0 };
-                lc.rr_vgrad(0.0, y0, W, 40.0, 0.0, clear, alpha(bg, 0.92));
-                lc.rr(0.0, y0 + 40.0, W, h() - y0 - 40.0, 0.0, alpha(bg, 0.92));
+                lc.rr_vgrad(0.0, ts, W, 22.0, 0.0, bg, clear);
+                let y0 = if self.tab == Tab::Configs { slider_y() - 30.0 } else { h() - 56.0 };
+                lc.rr_vgrad(0.0, y0, W, 34.0, 0.0, clear, alpha(bg, 0.92));
+                lc.rr(0.0, y0 + 34.0, W, h() - y0 - 34.0, 0.0, alpha(bg, 0.92));
             }
             let spans = row_spans(&layer);
             *slot = Some((key, layer, spans));
@@ -1118,54 +1176,56 @@ impl App {
 
         // FPS readout (test): a small pill in the top-left corner
         if self.fx.fps && !self.fps_text.is_empty() {
-            let w = 128.0;
-            cv.rr(12.0, 30.0, w, 24.0, 12.0, if self.dark { [0, 0, 0, 170] } else { [20, 24, 36, 190] });
-            text.draw(cv.pm, cv.s, &self.fps_text, 12.0, 42.0, w, 12.0, 600, [255, 255, 255, 255], Align::Center);
+            let w = 124.0;
+            cv.rr(12.0, 20.0, w, 20.0, 10.0, if self.dark { [0, 0, 0, 170] } else { [20, 24, 36, 190] });
+            text.draw(cv.pm, cv.s, &self.fps_text, 12.0, 30.0, w, 11.0, 600, [255, 255, 255, 255], Align::Center);
         }
 
         if !open {
-            // header: menu button, title, capsule
-            let mr = Self::menu_rect();
-            let btn = |cv: &mut Canvas, r: Rect| {
-                // flat stand-in for glass that is switched off
-                cv.rr(r.x, r.y + 1.5, r.width, r.height, r.height * 0.5, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.08 }));
-                cv.rr(r.x, r.y, r.width, r.height, r.height * 0.5, self.flat_glass());
-            };
-            if self.menu_btn.is_none() { btn(&mut cv, mr); }
-            cv.icon("menu-outline", mr.x + 22.0, mr.y + 22.0, 24.0, ink);
-            let cap = Self::cap_rect(self.tab);
-            let title_w = cap.map_or(W - 80.0, |c| c.x - 70.0 - 6.0);
-            text.draw(cv.pm, cv.s, self.tab.title(), 70.0, HDR_Y + 22.0, title_w, 30.0, 700, ink, Align::Left);
-            if let Some(c) = cap {
-                if self.top_cap.is_none() { btn(&mut cv, c); }
-                let icons = self.tab.cap_icons();
-                for (k, n) in icons.iter().enumerate() {
-                    cv.icon(n, c.x + (k as f32 + 0.5) * c.width / icons.len() as f32, c.y + 22.0, 24.0, ink);
+            if self.hdr_vis {
+                // header: menu button, title, capsule
+                let mr = Self::menu_rect();
+                let btn = |cv: &mut Canvas, r: Rect| {
+                    // flat stand-in for glass that is switched off
+                    cv.rr(r.x, r.y + 1.5, r.width, r.height, r.height * 0.5, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.08 }));
+                    cv.rr(r.x, r.y, r.width, r.height, r.height * 0.5, self.flat_glass());
+                };
+                if self.menu_btn.is_none() { btn(&mut cv, mr); }
+                cv.icon("menu-outline", mr.x + BTN * 0.5, mr.y + BTN * 0.5, 20.0, ink);
+                let cap = Self::cap_rect(self.tab);
+                let title_w = cap.map_or(W - 70.0, |c| c.x - 58.0 - 6.0);
+                text.draw(cv.pm, cv.s, self.tab.title(), 58.0, HDR_Y + BTN * 0.5, title_w, 26.0, 700, ink, Align::Left);
+                if let Some(c) = cap {
+                    if self.top_cap.is_none() { btn(&mut cv, c); }
+                    let icons = self.tab.cap_icons();
+                    for (k, n) in icons.iter().enumerate() {
+                        cv.icon(n, c.x + (k as f32 + 0.5) * c.width / icons.len() as f32, c.y + BTN * 0.5, 20.0, ink);
+                    }
                 }
-            }
 
-            if self.tab == Tab::Configs {
-                // subscription chips: the selected one sits on glass
-                let counts = |g: usize| self.order.iter().filter(|&&i| SERVERS[i].group == g).count();
-                let cr = self.chip_rect();
-                if self.chip.is_none() {
-                    cv.rr(cr.x, cr.y, cr.width, cr.height, cr.height * 0.5, self.pick([220, 228, 252, 255], [40, 52, 104, 255]));
-                }
-                for g in 0..3 {
-                    let (x, w) = chip_geom(g);
-                    if (self.pop.is_some() || self.flat_pop) && x + w > self.pop_rect().x + 4.0 { continue; }
-                    let sel = g == self.group;
-                    let label = format!("{} ({})", GROUPS[g], counts(g));
-                    let col = if sel { self.pick([28, 44, 150, 255], [200, 212, 255, 255]) } else { self.primary() };
-                    text.draw(cv.pm, cv.s, &label, x, 147.0, w, 17.0, if sel { 700 } else { 500 }, col, Align::Center);
+                if self.tab == Tab::Configs {
+                    // subscription chips: the selected one sits on glass
+                    let counts = |g: usize| self.order.iter().filter(|&&i| SERVERS[i].group == g).count();
+                    let cr = self.chip_rect();
+                    if self.chip.is_none() {
+                        cv.rr(cr.x, cr.y, cr.width, cr.height, cr.height * 0.5, self.pick([220, 228, 252, 255], [40, 52, 104, 255]));
+                    }
+                    for g in 0..3 {
+                        let (x, w) = chip_geom(g);
+                        if (self.pop.is_some() || self.flat_pop) && x + w > self.pop_rect().x + 4.0 { continue; }
+                        let sel = g == self.group;
+                        let label = format!("{} ({})", GROUPS[g], counts(g));
+                        let col = if sel { self.pick([28, 44, 150, 255], [200, 212, 255, 255]) } else { self.primary() };
+                        text.draw(cv.pm, cv.s, &label, x, cr.y + cr.height * 0.5, w, 15.0, if sel { 700 } else { 500 }, col, Align::Center);
+                    }
                 }
             }
 
             // popover menu
             if self.flat_pop {
                 let r = self.pop_rect();
-                cv.rr(r.x, r.y + 3.0, r.width, r.height, 30.0, alpha([0, 0, 0, 255], 0.10));
-                cv.rr(r.x, r.y, r.width, r.height, 30.0, self.flat_glass());
+                cv.rr(r.x, r.y + 3.0, r.width, r.height, 26.0, alpha([0, 0, 0, 255], 0.10));
+                cv.rr(r.x, r.y, r.width, r.height, 26.0, self.flat_glass());
             }
             if let Some(p) = self.pop {
                 let f = frame(p);
@@ -1189,8 +1249,8 @@ impl App {
         let items = self.pop_items();
         for (i, (label, icon)) in items.iter().enumerate() {
             let cy = y + 8.0 + POP_ITEM * (i as f32 + 0.5);
-            cv.icon(icon, x + 30.0, cy, 21.0, alpha(ink, a));
-            text.draw(cv.pm, cv.s, label, x + 54.0, cy, POP_W - 70.0, 16.0, 500, alpha(ink, a), Align::Left);
+            cv.icon(icon, x + 26.0, cy, 18.0, alpha(ink, a));
+            text.draw(cv.pm, cv.s, label, x + 48.0, cy, POP_W - 60.0, 15.0, 500, alpha(ink, a), Align::Left);
         }
     }
 
@@ -1198,61 +1258,60 @@ impl App {
         let ink = self.ink();
         let f = match self.drawer { Some(d) => self.scene.current_frame(d).unwrap_or_default(), None => Self::drawer_rect() };
         let full = Self::drawer_rect().height;
-        if self.flat_drawer { cv.rr(f.x, f.y, f.width, f.height, 50.0, self.flat_glass()); }
+        if self.flat_drawer { cv.rr(f.x, f.y, f.width, f.height, 44.0, self.flat_glass()); }
         let a = if self.flat_drawer { 1.0 } else { ((f.height / full - 0.5) / 0.4).clamp(0.0, 1.0) };
         if a <= 0.0 { return; }
         // header: logo + name
-        cv.circle(f.x + 52.0, f.y + 64.0, 28.0, alpha(self.primary(), a));
-        cv.icon("power", f.x + 52.0, f.y + 64.0, 30.0, alpha(self.pick([255, 255, 255, 255], [10, 20, 60, 255]), a));
-        text.draw(cv.pm, cv.s, "Aras", f.x + 92.0, f.y + 54.0, 180.0, 26.0, 700, alpha(ink, a), Align::Left);
-        text.draw(cv.pm, cv.s, "v2.4.0 · Xray-core 1.8.24", f.x + 92.0, f.y + 79.0, 190.0, 14.0, 400, alpha(self.ink2(), a), Align::Left);
+        cv.circle(f.x + 44.0, f.y + 52.0, 24.0, alpha(self.primary(), a));
+        cv.icon("power", f.x + 44.0, f.y + 52.0, 26.0, alpha(self.pick([255, 255, 255, 255], [10, 20, 60, 255]), a));
+        text.draw(cv.pm, cv.s, "Aras", f.x + 80.0, f.y + 44.0, 170.0, 22.0, 700, alpha(ink, a), Align::Left);
+        text.draw(cv.pm, cv.s, "v2.4.0 · Xray-core 1.8.24", f.x + 80.0, f.y + 66.0, 180.0, 12.5, 400, alpha(self.ink2(), a), Align::Left);
         // items
         let sel_pill = alpha(self.pick([222, 229, 253, 255], [44, 56, 110, 255]), a);
         let item = |cv: &mut Canvas, text: &mut Text, cy: f32, name: &str, icon: &str, on: bool| {
-            if on { cv.rr(f.x + 14.0, cy - 25.5, f.width - 28.0, 51.0, 25.5, sel_pill); }
+            if on { cv.rr(f.x + 12.0, cy - 22.0, f.width - 24.0, 44.0, 22.0, sel_pill); }
             let col = if on { self.primary() } else { ink };
-            cv.icon(icon, f.x + 44.0, cy, 24.0, alpha(if on { self.primary() } else { self.ink2() }, a));
-            text.draw(cv.pm, cv.s, name, f.x + 72.0, cy, f.width - 90.0, 19.0, if on { 700 } else { 500 }, alpha(col, a), Align::Left);
+            cv.icon(icon, f.x + 38.0, cy, 21.0, alpha(if on { self.primary() } else { self.ink2() }, a));
+            text.draw(cv.pm, cv.s, name, f.x + 64.0, cy, f.width - 80.0, 17.0, if on { 700 } else { 500 }, alpha(col, a), Align::Left);
         };
         for (i, (name, icon, t)) in NAV.iter().enumerate() {
-            item(cv, text, f.y + 98.0 + 56.0 * i as f32 + 25.5, name, icon, *t == self.tab);
+            item(cv, text, f.y + 88.0 + 50.0 * i as f32 + 22.0, name, icon, *t == self.tab);
         }
-        cv.rr(f.x + 22.0, f.y + f.height - 68.0, f.width - 44.0, 0.8, 0.0, alpha(self.sep(), a));
-        item(cv, text, f.y + f.height - 38.0, "About & licences", "information-circle-outline", self.tab == Tab::About);
+        cv.rr(f.x + 20.0, f.y + f.height - 60.0, f.width - 40.0, 0.8, 0.0, alpha(self.sep(), a));
+        item(cv, text, f.y + f.height - 34.0, "About & licences", "information-circle-outline", self.tab == Tab::About);
     }
 
+    /// Slide to connect (off) / tap to disconnect (connecting, connected). No knob disc: a chevron that you drag.
     fn slider_labels(&self, cv: &mut Canvas, text: &mut Text) {
-        let t = self.slider.and_then(|s| self.scene.current_frame(s)).unwrap_or(Self::slider_rect());
-        let t = if self.slider.is_some() { t } else { Self::slider_rect() };
+        let t = match self.slider.and_then(|s| self.scene.current_frame(s)) { Some(f) => f, None => Self::slider_rect() };
         if self.slider.is_none() {
             cv.rr(t.x, t.y + 2.0, t.width, t.height, t.height * 0.5, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.08 }));
             let base = match self.conn { Conn::On(_) => mix(self.flat_glass(), self.green(), 0.25), Conn::Connecting(_) => mix(self.flat_glass(), self.primary(), 0.2), Conn::Off => self.flat_glass() };
             cv.rr(t.x, t.y, t.width, t.height, t.height * 0.5, base);
         }
+        let cy = t.y + t.height * 0.5;
         let on = matches!(self.conn, Conn::On(_));
         let connecting = matches!(self.conn, Conn::Connecting(_));
-        let label = match self.conn { Conn::Off => "Slide to connect", Conn::Connecting(_) => "Connecting…", Conn::On(_) => "Slide to disconnect" };
-        let lc = if on { self.pick([20, 100, 50, 255], [150, 230, 175, 255]) } else if connecting { self.pick([30, 50, 160, 255], [190, 205, 255, 255]) } else { self.pick([120, 124, 140, 255], [170, 174, 192, 255]) };
-        // the label sits in the free part of the bar, away from the knob
-        let kmax = t.width - 8.0 - KNOB;
-        let off = (self.nudge * std::f32::consts::PI).sin() * 0.16 * if on { -1.0 } else { 1.0 };
-        let k = (self.knob + off).clamp(0.0, 1.0);
-        let kx = t.x + 4.0 + k * kmax;
-        let (lx, lw) = if on || (connecting && self.knob > 0.5) { (t.x + 18.0, t.width - 18.0 - KNOB - 14.0) } else { (t.x + KNOB + 14.0, t.width - KNOB - 14.0 - 18.0) };
-        text.draw(cv.pm, cv.s, label, lx, t.y + t.height * 0.5, lw, 17.0, 600, lc, Align::Center);
-        // knob: a white disc on the glass (never a second glass)
-        let cy = t.y + t.height * 0.5;
-        cv.circle(kx + KNOB * 0.5, cy + 2.0, KNOB * 0.5 + 1.0, alpha([20, 30, 80, 255], 0.14));
-        cv.circle(kx + KNOB * 0.5, cy, KNOB * 0.5, self.pick([255, 255, 255, 255], [236, 238, 248, 255]));
-        let c = kx + KNOB * 0.5;
+        let label = match self.conn { Conn::Off => "Slide to connect", Conn::Connecting(_) => "Connecting…", Conn::On(_) => "Tap to disconnect" };
+        let lc = if on { self.pick([20, 100, 50, 255], [150, 230, 175, 255]) } else if connecting { self.pick([30, 50, 160, 255], [190, 205, 255, 255]) } else { self.pick([96, 100, 118, 255], [190, 194, 210, 255]) };
+        let zone = t.x + KNOB * 0.5 + 6.0; // centre of the chevron / status icon
+        text.draw(cv.pm, cv.s, label, t.x + KNOB + 4.0, cy, t.width - KNOB - 24.0, 18.0, 600, lc, Align::Center);
         if connecting {
             let a0 = self.time * 6.0;
-            let pts: Vec<(f32, f32)> = (0..=18).map(|i| { let a = a0 + i as f32 / 18.0 * 4.4; (c + 9.0 * a.cos(), cy + 9.0 * a.sin()) }).collect();
-            cv.poly(&pts, false, 2.6, self.primary());
+            let pts: Vec<(f32, f32)> = (0..=18).map(|i| { let a = a0 + i as f32 / 18.0 * 4.4; (zone + 11.0 * a.cos(), cy + 11.0 * a.sin()) }).collect();
+            cv.poly(&pts, false, 3.0, self.primary());
         } else if on {
-            cv.icon("power", c, cy, 20.0, self.green());
+            cv.icon("power", zone, cy, 26.0, self.green());
         } else {
-            cv.icon("chevron-forward", c, cy, 22.0, self.pick([40, 42, 60, 255], [30, 34, 60, 255]));
+            // the chevron follows the finger; a soft fill shows how far the slide has gone
+            let kmax = t.width - 8.0 - KNOB;
+            let off = (self.nudge * std::f32::consts::PI).sin() * 0.14;
+            let k = (self.knob + off).clamp(0.0, 1.0);
+            let x = t.x + 4.0 + k * kmax + KNOB * 0.5 + 2.0;
+            if k > 0.02 { cv.rr(t.x + 4.0, t.y + 4.0, k * kmax + KNOB, t.height - 8.0, (t.height - 8.0) * 0.5, alpha(self.primary(), 0.22)); }
+            let c = self.pick([60, 64, 90, 255], [226, 228, 244, 255]);
+            cv.icon("chevron-forward", x - 6.0, cy, 28.0, c);
+            cv.icon("chevron-forward", x + 9.0, cy, 28.0, alpha(c, 0.4));
         }
     }
 }
