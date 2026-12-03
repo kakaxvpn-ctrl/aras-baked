@@ -19,15 +19,23 @@ static H_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(
 pub fn h() -> f32 { f32::from_bits(H_BITS.load(std::sync::atomic::Ordering::Relaxed)) }
 pub fn set_h(v: f32) { H_BITS.store(v.to_bits(), std::sync::atomic::Ordering::Relaxed); }
 
-const HDR_Y: f32 = 46.0;
+const MX: f32 = 16.0; // side margin, 8 pt grid
+const CW: f32 = 370.0; // card / group width
+const CARD_H: f32 = 80.0;
+const CARD_SEL_H: f32 = 144.0;
+const ACT_Y: f32 = 88.0;
+const ACT_H: f32 = 44.0;
+const ACT_X: f32 = 32.0;
+const ACT_GAP: f32 = 8.0;
+const ACT_W: f32 = (CW - 32.0 - 16.0) / 3.0;
+const HDR_Y: f32 = 48.0;
 const BTN: f32 = 36.0;
-const TRACK_W: f32 = 316.0;
+const TRACK_W: f32 = 370.0;
 const TRACK_H: f32 = 60.0;
 const KNOB: f32 = 60.0;
 const DRAWER_W: f32 = 270.0;
 const POP_W: f32 = 224.0;
 const POP_ITEM: f32 = 40.0;
-const CARD_H: f32 = 80.0;
 fn slider_y() -> f32 { h() - 30.0 - TRACK_H }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -168,13 +176,13 @@ enum Lead { None, Icon(&'static str, Rgba), Letter(&'static str, Rgba), Dot(Rgba
 enum Trail { None, Toggle(bool), Value(String), Chevron, ValueChevron(String), Check(bool), Badge(&'static str, Rgba, bool) }
 struct Row { title: String, sub: Option<String>, lead: Lead, trail: Trail, act: Act, h: f32 }
 enum Item {
-    Header(&'static str), Card(usize), Group(Vec<Row>), Segment(Vec<(&'static str, Act)>, usize),
+    Header(&'static str), Card(usize, bool), Group(Vec<Row>), Segment(Vec<(&'static str, Act)>, usize),
     Status, Hero, Spacer(f32), Note(&'static str),
 }
 fn item_h(it: &Item) -> f32 {
     match it {
-        Item::Header(_) => 30.0, Item::Card(_) => 90.0, Item::Group(r) => r.iter().map(|r| r.h).sum::<f32>() + 16.0,
-        Item::Segment(..) => 50.0, Item::Status => 114.0, Item::Hero => 176.0, Item::Spacer(h) => *h, Item::Note(_) => 30.0,
+        Item::Header(_) => 30.0, Item::Card(_, sel) => (if *sel { CARD_SEL_H } else { CARD_H }) + 8.0, Item::Group(r) => r.iter().map(|r| r.h).sum::<f32>() + 16.0,
+        Item::Segment(..) => 52.0, Item::Status => 114.0, Item::Hero => 176.0, Item::Spacer(h) => *h, Item::Note(_) => 30.0,
     }
 }
 
@@ -249,7 +257,7 @@ pub struct App {
 
 /// Rough chip geometry (x, width) of subscription chip `i`: the glass and its label use the same numbers.
 fn chip_geom(i: usize) -> (f32, f32) {
-    let mut x = 12.0;
+    let mut x = MX;
     for g in 0..3 {
         let w = (GROUPS[g].len() + 4) as f32 * 6.9 + 32.0;
         if g == i { return (x, w); }
@@ -281,30 +289,30 @@ impl App {
     }
 
     // ---------- geometry ----------
-    fn menu_rect() -> Rect { Rect::new(12.0, HDR_Y, BTN, BTN) }
+    fn menu_rect() -> Rect { Rect::new(MX, HDR_Y, BTN, BTN) }
     fn cap_rect(tab: Tab) -> Option<Rect> {
         let n = tab.cap_icons().len();
         if n == 0 { return None; }
         let w = BTN + (n as f32 - 1.0) * 46.0;
-        Some(Rect::new(W - 12.0 - w, HDR_Y, w, BTN))
+        Some(Rect::new(W - MX - w, HDR_Y, w, BTN))
     }
     fn slider_rect() -> Rect { Rect::new((W - TRACK_W) * 0.5, slider_y(), TRACK_W, TRACK_H) }
     fn drawer_rect() -> Rect { Rect::new(10.0, 54.0, DRAWER_W, h() - 54.0 - 35.0) }
     fn pop_items(&self) -> &'static [(&'static str, &'static str); 4] { if self.pop_kind == 1 { &ADD_ITEMS } else { &MORE_ITEMS } }
     fn pop_rect(&self) -> Rect {
         let c = Self::cap_rect(Tab::Configs).unwrap_or(Self::menu_rect());
-        Rect::new(W - 12.0 - POP_W, c.y + c.height + 8.0, POP_W, POP_ITEM * 4.0 + 16.0)
+        Rect::new(W - MX - POP_W, c.y + c.height + 8.0, POP_W, POP_ITEM * 4.0 + 16.0)
     }
-    fn chip_rect(&self) -> Rect { Rect::new(self.chip_x, 96.0, self.chip_w, 34.0) }
+    fn chip_rect(&self) -> Rect { Rect::new(self.chip_x, 100.0, self.chip_w, 36.0) }
     /// Where the list starts under the pinned header.
-    fn origin(&self) -> f32 { if self.tab == Tab::Configs { 150.0 } else { 98.0 } }
-    fn top_solid(&self) -> f32 { if self.tab == Tab::Configs { 138.0 } else { 90.0 } }
+    fn origin(&self) -> f32 { if self.tab == Tab::Configs { 156.0 } else { 104.0 } }
+    fn top_solid(&self) -> f32 { if self.tab == Tab::Configs { 144.0 } else { 96.0 } }
 
     // ---------- theme ----------
     fn pick(&self, l: Rgba, d: Rgba) -> Rgba { if self.dark { d } else { l } }
     fn bg(&self) -> Rgba { self.pick([241, 242, 251, 255], [14, 16, 24, 255]) }
     fn ink(&self) -> Rgba { self.pick([20, 22, 32, 255], [236, 237, 245, 255]) }
-    fn ink2(&self) -> Rgba { self.pick([112, 116, 132, 255], [150, 154, 174, 255]) }
+    fn ink2(&self) -> Rgba { self.pick([96, 100, 118, 255], [150, 154, 174, 255]) }
     fn card(&self) -> Rgba { self.pick([255, 255, 255, 255], [26, 28, 40, 255]) }
     fn card_edge(&self) -> Rgba { self.pick([226, 228, 241, 255], [40, 43, 58, 255]) }
     fn card_sel(&self) -> Rgba { self.pick([225, 231, 253, 255], [30, 40, 84, 255]) }
@@ -314,7 +322,7 @@ impl App {
     fn flat_glass(&self) -> Rgba { self.pick([255, 255, 255, 255], [44, 47, 64, 255]) }
     /// Soft tinted pill: (background, text) for a base colour.
     fn pill(&self, c: Rgba) -> (Rgba, Rgba) {
-        if self.dark { (alpha(c, 0.26), mix(c, [255, 255, 255, 255], 0.45)) } else { (alpha(c, 0.14), mix(c, [0, 0, 0, 255], 0.06)) }
+        if self.dark { (alpha(c, 0.26), mix(c, [255, 255, 255, 255], 0.45)) } else { (alpha(c, 0.14), mix(c, [0, 0, 0, 255], 0.40)) }
     }
     fn ping_color(p: u32) -> Rgba { if p == 0 || p >= 250 { [214, 50, 130, 255] } else if p < 100 { [38, 150, 80, 255] } else { [214, 120, 20, 255] } }
     fn proto_color(p: &str) -> Rgba {
@@ -566,11 +574,11 @@ impl App {
         }
         // 3. header
         let mr = Self::menu_rect();
-        if self.hdr_vis && p.x >= mr.x && p.x <= mr.x + mr.width && p.y >= mr.y && p.y <= mr.y + mr.height { self.open_drawer(); return true; }
+        if self.hdr_vis && p.x >= mr.x - 6.0 && p.x <= mr.x + mr.width + 6.0 && p.y >= mr.y - 6.0 && p.y <= mr.y + mr.height + 6.0 { self.open_drawer(); return true; }
         if let Some(cr) = Self::cap_rect(self.tab).filter(|_| self.hdr_vis) {
-            if p.x >= cr.x && p.x <= cr.x + cr.width && p.y >= cr.y && p.y <= cr.y + cr.height {
+            if p.x >= cr.x - 6.0 && p.x <= cr.x + cr.width + 6.0 && p.y >= cr.y - 6.0 && p.y <= cr.y + cr.height + 6.0 {
                 let n = self.tab.cap_icons().len();
-                let i = (((p.x - cr.x) / cr.width * n as f32) as usize).min(n - 1);
+                let i = (((p.x - cr.x).max(0.0) / cr.width * n as f32) as usize).min(n - 1);
                 match (self.tab, i) {
                     (Tab::Configs, 1) => self.open_pop(1),
                     (Tab::Configs, 2) => self.open_pop(2),
@@ -581,7 +589,7 @@ impl App {
             }
         }
         // 4. subscription chips
-        if self.hdr_vis && self.tab == Tab::Configs && p.y >= 90.0 && p.y <= 136.0 {
+        if self.hdr_vis && self.tab == Tab::Configs && p.y >= 94.0 && p.y <= 142.0 {
             for g in 0..3 {
                 let (x, w) = chip_geom(g);
                 if p.x >= x - 3.0 && p.x <= x + w + 3.0 { return self.do_act(Act::Group(g)); }
@@ -609,10 +617,10 @@ impl App {
             let ih = item_h(&it);
             if p.y >= y && p.y < y + ih {
                 match &it {
-                    Item::Card(i) if p.y < y + CARD_H && p.x >= 12.0 && p.x <= 390.0 => {
-                        if p.x >= 298.0 && p.y >= y + 48.0 && p.y <= y + 76.0 {
-                            let k = ((p.x - 298.0) / 28.0) as usize;
-                            return Some([Act::Share(*i), Act::Edit(*i), Act::Delete(*i)][k.min(2)]);
+                    Item::Card(i, sel) if p.y < y + if *sel { CARD_SEL_H } else { CARD_H } && p.x >= MX && p.x <= MX + CW => {
+                        if *sel && p.y >= y + ACT_Y - 4.0 && p.x >= ACT_X - 4.0 {
+                            let k = (((p.x - ACT_X) / (ACT_W + ACT_GAP)).max(0.0) as usize).min(2);
+                            return Some([Act::Share(*i), Act::Edit(*i), Act::Delete(*i)][k]);
                         }
                         return Some(Act::Select(*i));
                     }
@@ -620,8 +628,8 @@ impl App {
                         let mut ry = y;
                         for r in rows { if p.y >= ry && p.y < ry + r.h { return if r.act == Act::None { None } else { Some(r.act) }; } ry += r.h; }
                     }
-                    Item::Segment(segs, _) if p.y < y + 34.0 => {
-                        let i = (((p.x - 12.0) / (378.0 / segs.len() as f32)) as usize).min(segs.len() - 1);
+                    Item::Segment(segs, _) if p.y < y + 36.0 => {
+                        let i = (((p.x - MX).max(0.0) / (CW / segs.len() as f32)) as usize).min(segs.len() - 1);
                         return Some(segs[i].1);
                     }
                     _ => {}
@@ -813,7 +821,7 @@ impl App {
         match self.tab {
             Tab::Configs => {
                 if matches!(self.conn, Conn::On(_)) { v.push(Item::Status); }
-                for &i in self.order.iter().filter(|&&i| SERVERS[i].group == self.group) { v.push(Item::Card(i)); }
+                for &i in self.order.iter().filter(|&&i| SERVERS[i].group == self.group) { v.push(Item::Card(i, i == self.selected)); }
             }
             Tab::PerApp => {
                 v.push(Item::Segment(vec![("Proxy selected apps", Act::AppMode(false)), ("Bypass selected apps", Act::AppMode(true))], self.bypass as usize));
@@ -920,10 +928,10 @@ impl App {
 
     fn draw_item(&self, cv: &mut Canvas, text: &mut Text, it: &Item, y: f32) {
         match it {
-            Item::Header(t) => text.draw(cv.pm, cv.s, t, 26.0, y + 19.0, 320.0, 12.0, 600, self.ink2(), Align::Left),
-            Item::Note(t) => text.draw(cv.pm, cv.s, t, 26.0, y + 8.0, 346.0, 12.0, 400, self.ink2(), Align::Left),
+            Item::Header(t) => text.draw(cv.pm, cv.s, t, MX + 16.0, y + 19.0, 320.0, 12.0, 600, self.ink2(), Align::Left),
+            Item::Note(t) => text.draw(cv.pm, cv.s, t, MX + 16.0, y + 8.0, 340.0, 12.0, 400, self.ink2(), Align::Left),
             Item::Spacer(_) => {}
-            Item::Card(i) => self.draw_card(cv, text, *i, y),
+            Item::Card(i, sel) => self.draw_card(cv, text, *i, *sel, y),
             Item::Status => self.draw_status(cv, text, y),
             Item::Hero => {
                 cv.circle(201.0, y + 56.0, 40.0, self.primary());
@@ -933,19 +941,19 @@ impl App {
             }
             Item::Segment(segs, sel) => {
                 let n = segs.len() as f32;
-                let sw = 378.0 / n;
-                cv.rr(12.0, y, 378.0, 34.0, 17.0, self.pick([226, 228, 242, 255], [32, 35, 50, 255]));
-                cv.rr(12.0 + 2.0 + *sel as f32 * sw, y + 2.0, sw - 4.0, 30.0, 15.0, self.pick([255, 255, 255, 255], [62, 68, 100, 255]));
+                let sw = CW / n;
+                cv.rr(MX, y, CW, 36.0, 18.0, self.pick([226, 228, 242, 255], [32, 35, 50, 255]));
+                cv.rr(MX + 2.0 + *sel as f32 * sw, y + 2.0, sw - 4.0, 32.0, 16.0, self.pick([255, 255, 255, 255], [62, 68, 100, 255]));
                 for (i, (label, _)) in segs.iter().enumerate() {
                     let c = if i == *sel { self.ink() } else { self.ink2() };
-                    text.draw(cv.pm, cv.s, label, 12.0 + i as f32 * sw, y + 17.0, sw, 13.0, 600, c, Align::Center);
+                    text.draw(cv.pm, cv.s, label, MX + i as f32 * sw, y + 18.0, sw, 14.0, 600, c, Align::Center);
                 }
             }
             Item::Group(rows) => {
                 let total: f32 = rows.iter().map(|r| r.h).sum();
-                cv.rr(12.0, y + 1.5, 378.0, total, 20.0, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.05 }));
-                cv.rr(12.0, y, 378.0, total, 20.0, self.card_edge());
-                cv.rr(13.0, y + 1.0, 376.0, total - 2.0, 19.0, self.card());
+                cv.rr(MX, y + 1.5, CW, total, 20.0, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.05 }));
+                cv.rr(MX, y, CW, total, 20.0, self.card_edge());
+                cv.rr(MX + 1.0, y + 1.0, CW - 2.0, total - 2.0, 19.0, self.card());
                 let mut ry = y;
                 let n = rows.len();
                 for (i, r) in rows.iter().enumerate() {
@@ -959,128 +967,135 @@ impl App {
     fn draw_row(&self, cv: &mut Canvas, text: &mut Text, r: &Row, y: f32, separator: bool) {
         let cy = y + r.h * 0.5;
         let dim = matches!(r.trail, Trail::Badge(_, _, false));
+        let lx = MX + 16.0;
         let text_x = match &r.lead {
-            Lead::None => 26.0,
-            Lead::Dot(c) => { cv.circle(32.0, cy, 3.0, *c); 44.0 }
+            Lead::None => lx,
+            Lead::Dot(c) => { cv.circle(lx + 6.0, cy, 3.0, *c); lx + 18.0 }
             Lead::Icon(name, c) => {
-                cv.rr(26.0, cy - 16.0, 32.0, 32.0, 10.0, alpha(*c, if self.dark { 0.24 } else { 0.15 }));
-                cv.icon(name, 42.0, cy, 19.0, if self.dark { mix(*c, [255, 255, 255, 255], 0.35) } else { mix(*c, [0, 0, 0, 255], 0.12) });
-                70.0
+                cv.rr(lx, cy - 16.0, 32.0, 32.0, 10.0, alpha(*c, if self.dark { 0.24 } else { 0.15 }));
+                cv.icon(name, lx + 16.0, cy, 19.0, if self.dark { mix(*c, [255, 255, 255, 255], 0.35) } else { mix(*c, [0, 0, 0, 255], 0.30) });
+                lx + 44.0
             }
             Lead::Letter(l, c) => {
-                cv.rr(26.0, cy - 17.0, 34.0, 34.0, 10.0, *c);
-                text.draw(cv.pm, cv.s, l, 26.0, cy, 34.0, 16.0, 700, [255, 255, 255, 255], Align::Center);
-                72.0
+                cv.rr(lx, cy - 17.0, 34.0, 34.0, 10.0, *c);
+                text.draw(cv.pm, cv.s, l, lx, cy, 34.0, 16.0, 700, [255, 255, 255, 255], Align::Center);
+                lx + 46.0
             }
         };
-        let rt = 374.0;
+        let rt = MX + CW - 14.0;
         let mut right = rt;
         match &r.trail {
             Trail::None => {}
             Trail::Toggle(on) => {
                 let (w, hh) = (46.0, 28.0);
                 let x = rt - w;
-                cv.rr(x, cy - hh * 0.5, w, hh, hh * 0.5, if *on { self.primary() } else { self.pick([214, 216, 230, 255], [58, 61, 80, 255]) });
+                cv.rr(x, cy - hh * 0.5, w, hh, hh * 0.5, if *on { self.primary() } else { self.pick([200, 203, 220, 255], [64, 68, 90, 255]) });
                 let kx = if *on { x + w - hh * 0.5 } else { x + hh * 0.5 };
                 cv.circle(kx, cy + 1.0, 12.0, alpha([0, 0, 0, 255], 0.12));
                 cv.circle(kx, cy, 12.0, [255, 255, 255, 255]);
-                right = x - 10.0;
+                right = x - 12.0;
             }
             Trail::Value(v) => {
                 let w = text.measure(v, 14.0, 400);
                 text.draw(cv.pm, cv.s, v, rt - 220.0, cy, 220.0, 14.0, 400, self.ink2(), Align::Right);
-                right = rt - w - 10.0;
+                right = rt - w - 12.0;
             }
             Trail::ValueChevron(v) => {
                 let w = text.measure(v, 14.0, 400);
                 text.draw(cv.pm, cv.s, v, rt - 22.0 - 200.0, cy, 200.0, 14.0, 400, self.ink2(), Align::Right);
-                cv.icon("chevron-forward", rt - 6.0, cy, 13.0, alpha(self.ink2(), 0.7));
-                right = rt - 22.0 - w - 10.0;
+                cv.icon("chevron-forward", rt - 6.0, cy, 13.0, alpha(self.ink2(), 0.8));
+                right = rt - 22.0 - w - 12.0;
             }
-            Trail::Chevron => { cv.icon("chevron-forward", rt - 6.0, cy, 13.0, alpha(self.ink2(), 0.7)); right = rt - 24.0; }
+            Trail::Chevron => { cv.icon("chevron-forward", rt - 6.0, cy, 13.0, alpha(self.ink2(), 0.8)); right = rt - 24.0; }
             Trail::Check(on) => { if *on { cv.icon("checkmark", rt - 8.0, cy, 21.0, self.primary()); } right = rt - 28.0; }
             Trail::Badge(t, c, on) => {
                 let (bg, fg) = self.pill(*c);
                 let w = text.measure(t, 12.0, 700) + 20.0;
-                let k = if *on { 1.0 } else { 0.4 };
+                let k = if *on { 1.0 } else { 0.45 };
                 cv.rr(rt - w, cy - 11.0, w, 22.0, 11.0, alpha(bg, k));
                 text.draw(cv.pm, cv.s, t, rt - w, cy, w, 12.0, 700, alpha(fg, k), Align::Center);
-                right = rt - w - 10.0;
+                right = rt - w - 12.0;
             }
         }
         let tcol = if dim { self.ink2() } else { self.ink() };
         let (ty, sy) = if r.sub.is_some() { (cy - 9.0, cy + 10.0) } else { (cy, cy) };
         let small = r.h < 40.0;
-        text.draw(cv.pm, cv.s, &r.title, text_x, ty, (right - text_x).max(40.0), if small { 12.0 } else { 15.0 }, if small { 400 } else { 600 }, tcol, Align::Left);
+        text.draw(cv.pm, cv.s, &r.title, text_x, ty, (right - text_x).max(40.0), if small { 12.0 } else { 16.0 }, if small { 400 } else { 600 }, tcol, Align::Left);
         if let Some(sub) = &r.sub { text.draw(cv.pm, cv.s, sub, text_x, sy, (right - text_x).max(40.0), 12.0, 400, self.ink2(), Align::Left); }
-        if separator && !small { cv.rr(text_x, y + r.h - 0.5, 374.0 - text_x, 0.7, 0.0, self.sep()); }
+        if separator && !small { cv.rr(text_x, y + r.h - 0.5, rt - text_x, 0.7, 0.0, self.sep()); }
     }
 
-    fn draw_card(&self, cv: &mut Canvas, text: &mut Text, i: usize, y: f32) {
+    /// One server. Collapsed: name, address, two tags, ping. Selected: the card grows and offers Share / Edit / Delete
+    /// as three real 44 pt buttons (nothing is crammed into the row).
+    fn draw_card(&self, cv: &mut Canvas, text: &mut Text, i: usize, sel: bool, y: f32) {
         let s = &SERVERS[i];
-        let sel = i == self.selected;
-        let (x, w, hh, r) = (12.0, 378.0, CARD_H, 22.0);
-        cv.rr(x, y + 1.5, w, hh, r, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.07 }));
+        let hh = if sel { CARD_SEL_H } else { CARD_H };
+        let r = 22.0;
+        cv.rr(MX, y + 1.5, CW, hh, r, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.07 }));
         if sel {
-            cv.rr(x, y, w, hh, r, self.primary());
-            cv.rr(x + 2.0, y + 2.0, w - 4.0, hh - 4.0, r - 2.0, self.card_sel());
+            cv.rr(MX, y, CW, hh, r, self.primary());
+            cv.rr(MX + 2.0, y + 2.0, CW - 4.0, hh - 4.0, r - 2.0, self.card_sel());
         } else {
-            cv.rr(x, y, w, hh, r, self.card_edge());
-            cv.rr(x + 1.0, y + 1.0, w - 2.0, hh - 2.0, r - 1.0, self.card());
+            cv.rr(MX, y, CW, hh, r, self.card_edge());
+            cv.rr(MX + 1.0, y + 1.0, CW - 2.0, hh - 2.0, r - 1.0, self.card());
         }
         // flag with a soft ring
-        let (fx, fy) = (46.0, y + hh * 0.5);
-        cv.circle(fx, fy, 21.5, self.pick([224, 226, 240, 255], [46, 49, 66, 255]));
-        if !cv.flag(s.code, fx, fy, 38.0) {
-            cv.circle(fx, fy, 19.0, s.hue);
-            text.draw(cv.pm, cv.s, s.code, fx - 19.0, fy, 38.0, 13.0, 700, [255, 255, 255, 255], Align::Center);
+        let (fx, fy) = (MX + 36.0, y + 40.0);
+        cv.circle(fx, fy, 22.0, self.pick([224, 226, 240, 255], [46, 49, 66, 255]));
+        if !cv.flag(s.code, fx, fy, 40.0) {
+            cv.circle(fx, fy, 20.0, s.hue);
+            text.draw(cv.pm, cv.s, s.code, fx - 20.0, fy, 40.0, 14.0, 700, [255, 255, 255, 255], Align::Center);
         }
-        text.draw(cv.pm, cv.s, s.name, 78.0, y + 19.0, 212.0, 16.5, 700, if sel { self.primary() } else { self.ink() }, Align::Left);
-        text.draw(cv.pm, cv.s, s.host, 78.0, y + 38.0, 212.0, 12.5, 400, self.ink2(), Align::Left);
-        // tags
-        let mut tx = 78.0;
-        for (k, t) in [s.proto, s.transport, s.security].into_iter().enumerate() {
-            if t.is_empty() { continue; }
+        let tx0 = MX + 68.0;
+        text.draw(cv.pm, cv.s, s.name, tx0, y + 21.0, 200.0, 16.0, 700, if sel { self.primary() } else { self.ink() }, Align::Left);
+        text.draw(cv.pm, cv.s, s.host, tx0, y + 41.0, 200.0, 13.0, 400, self.ink2(), Align::Left);
+        // tags: protocol + transport only (security is in the editor)
+        let mut tx = tx0;
+        for (k, t) in [s.proto, s.transport].into_iter().enumerate() {
             let c = if k == 0 { Self::proto_color(t) } else { [110, 114, 130, 255] };
             let (bg, fg) = self.pill(c);
             let tw = text.measure(t, 11.5, 600);
-            cv.rr(tx, y + 50.0, tw + 16.0, 20.0, 10.0, if sel && k > 0 { alpha(bg, 0.8) } else { bg });
-            text.draw(cv.pm, cv.s, t, tx, y + 60.0, tw + 16.0, 11.5, 600, fg, Align::Center);
+            cv.rr(tx, y + 52.0, tw + 16.0, 20.0, 10.0, if sel && k > 0 { alpha(bg, 0.8) } else { bg });
+            text.draw(cv.pm, cv.s, t, tx, y + 62.0, tw + 16.0, 11.5, 600, fg, Align::Center);
             tx += tw + 16.0 + 6.0;
         }
         // ping pill
         let label = if s.ping == 0 { "timeout".to_string() } else { format!("{} ms", s.ping) };
         let (bg, fg) = self.pill(Self::ping_color(s.ping));
         let pw = text.measure(&label, 13.0, 700) + 32.0;
-        cv.rr(378.0 - pw, y + 12.0, pw, 22.0, 11.0, bg);
-        cv.circle(378.0 - pw + 11.0, y + 23.0, 3.2, fg);
-        text.draw(cv.pm, cv.s, &label, 378.0 - pw + 19.0, y + 23.0, pw - 17.0, 13.0, 700, fg, Align::Left);
-        // share / edit / delete: a flat glass-like capsule on the card (glass stays on the functional layer)
-        cv.rr(298.0, y + 49.0, 84.0, 28.0, 14.0, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.08 }));
-        cv.rr(297.5, y + 47.5, 85.0, 29.0, 14.5, self.pick([226, 228, 240, 255], [60, 64, 86, 255]));
-        cv.rr_vgrad(298.5, y + 48.5, 83.0, 27.0, 13.5, self.pick([255, 255, 255, 255], [50, 54, 76, 255]), self.pick([238, 239, 246, 255], [38, 41, 60, 255]));
-        for (k, n) in ["share-social-outline", "create-outline", "trash-outline"].into_iter().enumerate() {
-            cv.icon(n, 312.0 + k as f32 * 28.0, y + 62.0, 17.0, self.pick([40, 42, 52, 255], [225, 227, 240, 255]));
+        let pr = MX + CW - 14.0;
+        cv.rr(pr - pw, y + 14.0, pw, 24.0, 12.0, bg);
+        cv.circle(pr - pw + 12.0, y + 26.0, 3.2, fg);
+        text.draw(cv.pm, cv.s, &label, pr - pw + 20.0, y + 26.0, pw - 18.0, 13.0, 700, fg, Align::Left);
+        if sel {
+            cv.rr(MX + 16.0, y + 80.0, CW - 32.0, 0.8, 0.0, alpha(self.primary(), 0.25));
+            for (k, (n, label)) in [("share-social-outline", "Share"), ("create-outline", "Edit"), ("trash-outline", "Delete")].into_iter().enumerate() {
+                let bx = ACT_X + k as f32 * (ACT_W + ACT_GAP);
+                let col = if k == 2 { self.pick([186, 28, 28, 255], [255, 150, 150, 255]) } else { self.primary() };
+                cv.rr(bx, y + ACT_Y, ACT_W, ACT_H, 14.0, alpha(col, if self.dark { 0.20 } else { 0.10 }));
+                cv.icon(n, bx + 28.0, y + ACT_Y + ACT_H * 0.5, 18.0, col);
+                text.draw(cv.pm, cv.s, label, bx + 44.0, y + ACT_Y + ACT_H * 0.5, ACT_W - 48.0, 14.0, 600, col, Align::Left);
+            }
         }
     }
 
     fn draw_status(&self, cv: &mut Canvas, text: &mut Text, y: f32) {
         let Conn::On(t) = self.conn else { return };
         let g = self.green();
-        cv.rr(12.0, y + 1.5, 378.0, 102.0, 22.0, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.05 }));
-        cv.rr(12.0, y, 378.0, 102.0, 22.0, self.card_edge());
-        cv.rr(13.0, y + 1.0, 376.0, 100.0, 21.0, self.card());
-        cv.circle(46.0, y + 31.0, 18.0, alpha(g, 0.16));
-        cv.icon("shield-checkmark", 46.0, y + 31.0, 20.0, g);
-        text.draw(cv.pm, cv.s, "Connected", 74.0, y + 24.0, 160.0, 16.0, 700, g, Align::Left);
-        text.draw(cv.pm, cv.s, SERVERS[self.selected].name, 74.0, y + 43.0, 190.0, 12.5, 400, self.ink2(), Align::Left);
+        cv.rr(MX, y + 1.5, CW, 102.0, 22.0, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.05 }));
+        cv.rr(MX, y, CW, 102.0, 22.0, self.card_edge());
+        cv.rr(MX + 1.0, y + 1.0, CW - 2.0, 100.0, 21.0, self.card());
+        cv.circle(MX + 34.0, y + 31.0, 18.0, alpha(g, 0.16));
+        cv.icon("shield-checkmark", MX + 34.0, y + 31.0, 20.0, g);
+        text.draw(cv.pm, cv.s, "Connected", MX + 62.0, y + 24.0, 160.0, 16.0, 700, g, Align::Left);
+        text.draw(cv.pm, cv.s, SERVERS[self.selected].name, MX + 62.0, y + 43.0, 180.0, 13.0, 400, self.ink2(), Align::Left);
         let s = t as u32 + 754;
-        text.draw(cv.pm, cv.s, &format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), 250.0, y + 31.0, 124.0, 15.0, 600, self.ink(), Align::Right);
-        cv.rr(26.0, y + 64.0, 348.0, 0.7, 0.0, self.sep());
+        text.draw(cv.pm, cv.s, &format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), MX + CW - 140.0, y + 31.0, 124.0, 16.0, 600, self.ink(), Align::Right);
+        cv.rr(MX + 16.0, y + 64.0, CW - 32.0, 0.7, 0.0, self.sep());
         let dl = 12.4 + 3.1 * (t * 0.9).sin();
         let ul = 1.8 + 0.6 * (t * 1.3).cos();
         for (k, (n, v, c)) in [("arrow-down", dl, g), ("arrow-up", ul, self.primary())].into_iter().enumerate() {
-            let x = 26.0 + k as f32 * 174.0;
+            let x = MX + 16.0 + k as f32 * (CW * 0.5);
             cv.icon(n, x + 8.0, y + 83.0, 16.0, c);
             text.draw(cv.pm, cv.s, &format!("{v:.1} MB/s"), x + 24.0, y + 83.0, 140.0, 14.0, 600, self.ink(), Align::Left);
         }
@@ -1193,8 +1208,8 @@ impl App {
                 if self.menu_btn.is_none() { btn(&mut cv, mr); }
                 cv.icon("menu-outline", mr.x + BTN * 0.5, mr.y + BTN * 0.5, 20.0, ink);
                 let cap = Self::cap_rect(self.tab);
-                let title_w = cap.map_or(W - 70.0, |c| c.x - 58.0 - 6.0);
-                text.draw(cv.pm, cv.s, self.tab.title(), 58.0, HDR_Y + BTN * 0.5, title_w, 26.0, 700, ink, Align::Left);
+                let title_w = cap.map_or(W - 80.0, |c| c.x - 64.0 - 6.0);
+                text.draw(cv.pm, cv.s, self.tab.title(), 64.0, HDR_Y + BTN * 0.5, title_w, 26.0, 700, ink, Align::Left);
                 if let Some(c) = cap {
                     if self.top_cap.is_none() { btn(&mut cv, c); }
                     let icons = self.tab.cap_icons();

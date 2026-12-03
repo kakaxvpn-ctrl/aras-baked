@@ -54,28 +54,28 @@ fn main() {
         app.set_scroll(0.0);
         settle(&mut app);
         // slide to connect
-        app.slider_down(p(70.0, 814.0));
-        for i in 0..=10 { app.slider_move(p(70.0 + 26.0 * i as f32, 814.0)); }
+        app.slider_down(p(52.0, 814.0));
+        for i in 0..=10 { app.slider_move(p(52.0 + 30.0 * i as f32, 814.0)); }
         app.slider_up();
         for _ in 0..40 { app.update(1.0 / 60.0); }
         save(rig.frame(&mut app), &format!("{tag}-3-connecting.png"));
         for _ in 0..200 { app.update(1.0 / 60.0); }
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-4-connected.png"));
-        app.tap(p(326.0, 64.0));
+        app.tap(p(322.0, 66.0));
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-5-menu-add.png"));
         app.tap(p(100.0, 700.0));
         settle(&mut app);
-        app.tap(p(369.0, 64.0));
+        app.tap(p(365.0, 66.0));
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-6-menu-more.png"));
         app.tap(p(100.0, 700.0));
         settle(&mut app);
-        app.tap(p(170.0, 113.0));
+        app.tap(p(170.0, 118.0));
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-7-group.png"));
-        app.tap(p(30.0, 64.0));
+        app.tap(p(34.0, 66.0));
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-8-drawer.png"));
         for (i, t) in [Tab::PerApp, Tab::Routing, Tab::Logs, Tab::Settings, Tab::About].into_iter().enumerate() {
@@ -152,7 +152,7 @@ fn main() {
         std::fs::create_dir_all(&dir).unwrap();
         let mut n = 0;
         for i in 0..260 {
-            if i == 20 { app.slider_down(p(70.0, 814.0)); app.slider_move(p(330.0, 814.0)); app.slider_up(); }
+            if i == 20 { app.slider_down(p(52.0, 814.0)); app.slider_move(p(340.0, 814.0)); app.slider_up(); }
             if i == 180 { app.tap(p(200.0, 814.0)); }
             app.update(1.0 / 60.0);
             rig.frame(&mut app).save(dir.join(format!("{n:04}.png"))).unwrap();
