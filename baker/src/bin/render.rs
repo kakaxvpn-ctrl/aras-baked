@@ -7,7 +7,7 @@ use aras_demo::text::Text;
 use liquid_rust::Vec2;
 use tiny_skia::Pixmap;
 
-const S: f32 = 3.0;
+const S: f32 = 4.0;
 
 struct Rig { gpu: Headless, text: Text, content: Pixmap, overlay: Pixmap }
 
@@ -55,40 +55,103 @@ fn main() {
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-3-connected.png"));
 
-        // menu
-        app.tap(p(364.0, 89.0));
-        settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-4-menu.png"));
-        app.tap(p(300.0, 600.0));
-        settle(&mut app);
-
         // servers, scrolled so rows pass under the glass
         app.select_tab(Tab::Servers);
         app.set_scroll(260.0);
         settle(&mut app);
         save(rig.frame(&mut app), &format!("{tag}-5-servers-scrolled.png"));
-        app.select_tab(Tab::Tools);
+        app.set_scroll(0.0);
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-6-tools.png"));
+        save(rig.frame(&mut app), &format!("{tag}-5a-servers.png"));
+        app.tap(p(364.0, 89.0));
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-5b-servers-menu.png"));
+        app.tap(p(300.0, 600.0));
+        settle(&mut app);
         app.select_tab(Tab::Settings);
         settle(&mut app);
-        save(rig.frame(&mut app), &format!("{tag}-7-settings.png"));
+        save(rig.frame(&mut app), &format!("{tag}-6-settings.png"));
+        app.set_scroll(400.0);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-7-settings-scrolled.png"));
+
+        app.fx.edge = false; app.fx.glow = false; app.select_tab(Tab::Servers); app.set_scroll(260.0); settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-15-no-edge.png"));
+        app.fx.edge = true; app.fx.glow = true; app.select_tab(Tab::Settings); app.invalidate_content(); settle(&mut app);
+        app.fx.fps = true; app.fps_text = "60 fps  4.1 ms".into(); app.select_tab(Tab::Servers); settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-16-fps.png"));
+        app.fx.fps = false; app.select_tab(Tab::Settings); settle(&mut app);
+        // liquid glass test section + the bubble tab indicator
+        app.set_scroll(700.0);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-8-fx-section.png"));
+        app.fx.bubble = true; app.sync_glass_pub();
+        app.set_scroll(0.0);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-9-bubble-settings.png"));
+        app.select_tab(Tab::Connect);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-10-bubble-connect.png"));
+        app.select_tab(Tab::Servers);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-11-bubble-servers.png"));
+        // everything glass off: flat M3
+        app.fx.bar = false; app.fx.connect = false; app.fx.search = false; app.fx.more = false; app.fx.menu = false; app.fx.bubble = false;
+        app.sync_glass_pub();
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-12-flat-servers.png"));
+        app.tap(p(364.0, 89.0));
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-13-flat-menu.png"));
+        app.tap(p(300.0, 700.0));
+        app.select_tab(Tab::Connect);
+        settle(&mut app);
+        save(rig.frame(&mut app), &format!("{tag}-14-flat-connect.png"));
+    }
+
+    if args.iter().any(|a| a == "up") {
+        // upscaler comparison: render at 1.5 px/pt, output at S px/pt (labels at full size)
+        let lo = 1.5f32;
+        let (iw, ih) = ((W * lo) as u32, (H * lo) as u32);
+        let (ow, oh) = ((W * S) as u32, (H * S) as u32);
+        {
+            // baseline: what "Upscale: Off" looks like on the phone (everything at low res, stretched by the compositor)
+            let mut g = Headless::new((iw, ih), lo);
+            let mut text = Text::new();
+            let mut content = Pixmap::new(iw, ih).unwrap();
+            let mut overlay = Pixmap::new(iw, ih).unwrap();
+            let mut app = App::new(false);
+            app.select_tab(Tab::Servers); app.set_scroll(260.0); settle(&mut app); app.take_content_dirty();
+            app.draw_content(&mut content, &mut text, lo);
+            g.gpu.upload_content(&content);
+            app.draw_labels(&mut overlay, &mut text, lo);
+            g.gpu.upload_overlay(&overlay);
+            g.render(&app.scene, true);
+            let img = g.read();
+            let big = image::imageops::resize(&img, ow, oh, image::imageops::FilterType::Triangle);
+            save(big, "up-bilinear.png");
+        }
+        for (name, mode) in [("fsr", Some(0.7f32)), ("off", None)] {
+            let mut g = match mode { Some(m) => Headless::new_up((iw, ih), (ow, oh), lo, Some(m)), None => Headless::new((ow, oh), S) };
+            let (cs, ls) = if mode.is_some() { (lo, S) } else { (S, S) };
+            let mut text = Text::new();
+            let mut content = Pixmap::new(if mode.is_some() { iw } else { ow }, if mode.is_some() { ih } else { oh }).unwrap();
+            let mut overlay = Pixmap::new(ow, oh).unwrap();
+            let mut app = App::new(false);
+            app.select_tab(Tab::Servers);
+            app.set_scroll(260.0);
+            settle(&mut app);
+            app.take_content_dirty();
+            app.draw_content(&mut content, &mut text, cs);
+            g.gpu.upload_content(&content);
+            app.draw_labels(&mut overlay, &mut text, ls);
+            g.gpu.upload_overlay(&overlay);
+            g.render(&app.scene, true);
+            save(g.read(), &format!("up-{name}.png"));
+        }
     }
 
     if frames {
-        // menu morph, 60 fps, light
-        let mut app = App::new(false);
-        settle(&mut app);
-        let dir = out.join("seq-menu");
-        std::fs::create_dir_all(&dir).unwrap();
-        app.tap(p(364.0, 89.0));
-        let mut n = 0;
-        for i in 0..90 {
-            if i == 60 { app.tap(p(300.0, 600.0)); }
-            app.update(1.0 / 60.0);
-            rig.frame(&mut app).save(dir.join(format!("{n:04}.png"))).unwrap();
-            n += 1;
-        }
         // connect flow, dark
         let mut app = App::new(true);
         settle(&mut app);

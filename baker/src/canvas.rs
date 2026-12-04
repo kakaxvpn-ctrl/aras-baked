@@ -51,6 +51,16 @@ impl Canvas<'_> {
     fn mx(&self, x: f32, w: f32) -> f32 {
         if self.mirror { crate::app::W - x - w } else { x }
     }
+    /// A real SVG icon (Ionicons) centred on (`cx`, `cy`), `size` pt square. Icons are never mirrored, only their position.
+    pub fn icon(&mut self, name: &str, cx: f32, cy: f32, size: f32, c: Rgba) {
+        let cx = if self.mirror { crate::app::W - cx } else { cx };
+        crate::icons::draw_px(self.pm, name, cx * self.s, cy * self.s, size * self.s, c);
+    }
+    /// Country flag (by two-letter code) as a circle, `d` pt across; false if there is no such flag.
+    pub fn flag(&mut self, code: &str, cx: f32, cy: f32, d: f32) -> bool {
+        let cx = if self.mirror { crate::app::W - cx } else { cx };
+        crate::icons::draw_flag_px(self.pm, code, cx * self.s, cy * self.s, d * self.s)
+    }
     pub fn rr(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Rgba) {
         let x = self.mx(x, w);
         if let Some(p) = rr_path(x, y, w, h, r) {
