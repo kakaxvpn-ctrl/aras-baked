@@ -1,5 +1,5 @@
-// C ABI over AndroidLibXrayLite for the Rust app. Built with
-// `go build -buildmode=c-shared -o libaras_core.so`.
+// C ABI over AndroidLibXrayLite for the Rust app. CI copies this directory into the bindings checkout
+// and builds it with `go build -buildmode=c-shared -o libaras_core.so ./cabi`.
 // All returned *C.char must be freed with aras_free.
 package main
 
@@ -9,7 +9,12 @@ package main
 import "C"
 
 import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"sync"
+	"time"
 	"unsafe"
 
 	libv2ray "github.com/2dust/AndroidLibXrayLite"
@@ -17,8 +22,8 @@ import (
 
 type cb struct{}
 
-func (cb) Startup() int                  { return 0 }
-func (cb) Shutdown() int                 { return 0 }
+func (cb) Startup() int                 { return 0 }
+func (cb) Shutdown() int                { return 0 }
 func (cb) OnEmitStatus(int, string) int { return 0 }
 
 var (
@@ -95,6 +100,36 @@ func aras_ping(config, url *C.char) C.longlong {
 		return -1
 	}
 	return C.longlong(d)
+}
+
+// aras_http_get: "ok:<body>" or "err:<message>". socksPort > 0 sends the request through the local SOCKS proxy.
+//
+//export aras_http_get
+func aras_http_get(u *C.char, socksPort C.int) *C.char {
+	tr := &http.Transport{}
+	if socksPort > 0 {
+		pu, _ := url.Parse(fmt.Sprintf("socks5h://127.0.0.1:%d", int(socksPort)))
+		tr.Proxy = http.ProxyURL(pu)
+	}
+	cl := &http.Client{Timeout: 20 * time.Second, Transport: tr}
+	req, err := http.NewRequest("GET", C.GoString(u), nil)
+	if err != nil {
+		return C.CString("err:" + err.Error())
+	}
+	req.Header.Set("User-Agent", "Aras/1.0")
+	resp, err := cl.Do(req)
+	if err != nil {
+		return C.CString("err:" + err.Error())
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return C.CString(fmt.Sprintf("err:HTTP %d", resp.StatusCode))
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return C.CString("err:" + err.Error())
+	}
+	return C.CString("ok:" + string(b))
 }
 
 func main() {}

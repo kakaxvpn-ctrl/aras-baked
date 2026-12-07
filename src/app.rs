@@ -6,6 +6,8 @@
 //!   3. `draw_labels`   -> glyphs and text on top of the glass
 //! The layout is left-to-right (English), drawn directly in a 402 pt wide design space.
 
+use crate::logic::{bus::{self, Ext}, demo, engine::{Core, Engine, Event, MockCore, NullPlatform, Platform, State}, link, store::Store, xray::Opts};
+use std::sync::Arc;
 use crate::canvas::{alpha, mix, Canvas, Rgba};
 use crate::text::{Align, Text};
 use liquid_rust::{Color, Glass, GlassId, Material, Rect, Scene, Shape, Spring, Vec2};
@@ -69,26 +71,26 @@ const MORE_ITEMS: [(&str, &str); 4] = [("Test all latency", "speedometer-outline
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Conn { Off, Connecting(f32), On(f32) }
 
+/// One card, derived from a stored `Profile`.
+#[derive(Clone)]
 pub struct Server {
-    pub name: &'static str, pub host: &'static str, pub proto: &'static str, pub transport: &'static str, pub security: &'static str,
-    /// Milliseconds; 0 = timeout.
-    pub ping: u32, pub code: &'static str, pub hue: Rgba, pub group: usize,
+    pub id: u64, pub name: String, pub host: String, pub proto: &'static str, pub transport: String, pub security: String,
+    /// Milliseconds; 0 = timeout or not tested.
+    pub ping: u32, pub code: String, pub hue: Rgba, pub group: usize,
 }
-pub const SERVERS: [Server; 12] = [
-    Server { name: "Frankfurt · Hetzner", host: "78.46.12.***:443", proto: "VLESS", transport: "reality", security: "tcp", ping: 64, code: "DE", hue: [255, 149, 0, 255], group: 0 },
-    Server { name: "Amsterdam 03", host: "145.239.8.***:2096", proto: "VMESS", transport: "grpc", security: "tls", ping: 118, code: "NL", hue: [255, 59, 48, 255], group: 0 },
-    Server { name: "Istanbul Edge", host: "185.171.40.***:8443", proto: "TROJAN", transport: "tls", security: "", ping: 87, code: "TR", hue: [255, 45, 85, 255], group: 0 },
-    Server { name: "Dubai Fast", host: "5.62.18.***:443", proto: "VLESS", transport: "xhttp", security: "tls", ping: 203, code: "AE", hue: [52, 199, 89, 255], group: 0 },
-    Server { name: "Helsinki Backup", host: "95.216.77.***:993", proto: "HYSTERIA2", transport: "udp", security: "", ping: 0, code: "FI", hue: [0, 122, 255, 255], group: 0 },
-    Server { name: "Tokyo Lab", host: "Chain · 2 hops", proto: "MIERU", transport: "tcp", security: "tls", ping: 342, code: "JP", hue: [175, 82, 222, 255], group: 0 },
-    Server { name: "Paris 12", host: "51.159.33.***:443", proto: "VLESS", transport: "ws", security: "tls", ping: 109, code: "FR", hue: [0, 199, 190, 255], group: 0 },
-    Server { name: "London 01", host: "172.104.7.***:443", proto: "TROJAN", transport: "tls", security: "", ping: 81, code: "GB", hue: [255, 184, 0, 255], group: 1 },
-    Server { name: "Stockholm Core", host: "159.223.4.***:443", proto: "VLESS", transport: "reality", security: "tcp", ping: 77, code: "SE", hue: [50, 173, 230, 255], group: 1 },
-    Server { name: "New York Edge", host: "104.248.9.***:8443", proto: "VLESS", transport: "xhttp", security: "tls", ping: 164, code: "US", hue: [88, 86, 214, 255], group: 1 },
-    Server { name: "Montréal", host: "142.4.211.***:8388", proto: "SHADOWSOCKS", transport: "tcp", security: "", ping: 142, code: "CA", hue: [255, 100, 130, 255], group: 2 },
-    Server { name: "Singapore Lite", host: "128.199.6.***:443", proto: "HYSTERIA2", transport: "udp", security: "", ping: 214, code: "SG", hue: [162, 132, 94, 255], group: 2 },
-];
-const GROUPS: [&str; 3] = ["Default", "import sub", "work"];
+const HUES: [Rgba; 10] = [[255, 149, 0, 255], [255, 59, 48, 255], [255, 45, 85, 255], [52, 199, 89, 255], [0, 122, 255, 255], [175, 82, 222, 255],
+    [0, 199, 190, 255], [255, 184, 0, 255], [50, 173, 230, 255], [88, 86, 214, 255]];
+fn hue_of(s: &str) -> Rgba { HUES[s.bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)) % HUES.len()] }
+/// Two-letter country code if the name carries a flag emoji (regional indicators), else empty.
+fn code_of(name: &str) -> String {
+    let ri: Vec<char> = name.chars().filter(|c| ('\u{1F1E6}'..='\u{1F1FF}').contains(c)).take(2).map(|c| (b'A' + (c as u32 - 0x1F1E6) as u8) as char).collect();
+    if ri.len() == 2 { return ri.into_iter().collect(); }
+    String::new()
+}
+fn initials(name: &str) -> String { name.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>().to_uppercase() }
+thread_local! { static GROUP_NAMES: std::cell::RefCell<Vec<String>> = Default::default(); }
+fn group_count() -> usize { GROUP_NAMES.with(|g| g.borrow().len().clamp(1, 3)) }
+fn group_name(i: usize) -> String { GROUP_NAMES.with(|g| g.borrow().get(i).cloned().unwrap_or_default()) }
 
 const APPS: [(&str, &str, &str, Rgba); 10] = [
     ("Telegram", "T", "org.telegram.messenger", [38, 150, 220, 255]),
@@ -110,6 +112,8 @@ const RULES: [(&str, &str, &str, Rgba); 5] = [
     ("domain:github.com", "Always through the proxy", "Proxy", [51, 85, 224, 255]),
     ("geosite:google", "Google services", "Proxy", [51, 85, 224, 255]),
 ];
+/// Ping value meaning "tested, no answer" (0 = not tested yet).
+pub const TIMEOUT: u32 = 9999;
 const STRATEGIES: [&str; 3] = ["AsIs", "IPIfNonMatch", "IPOnDemand"];
 /// (time, level 0 debug / 1 info / 2 warning / 3 error, message)
 const LOGS: [(&str, u8, &str); 22] = [
@@ -172,7 +176,7 @@ pub enum Act {
     FxBar, FxMore, FxMenu, FxEdge, FxFps, FxStrength, FxQuality, FxUpscale,
 }
 
-enum Lead { None, Icon(&'static str, Rgba), Letter(&'static str, Rgba), Dot(Rgba) }
+enum Lead { None, Icon(&'static str, Rgba), Letter(String, Rgba), Dot(Rgba) }
 enum Trail { None, Toggle(bool), Value(String), Chevron, ValueChevron(String), Check(bool), Badge(&'static str, Rgba, bool) }
 struct Row { title: String, sub: Option<String>, lead: Lead, trail: Trail, act: Act, h: f32 }
 enum Item {
@@ -220,7 +224,15 @@ pub struct App {
     order: Vec<usize>,
     flags: [bool; F_N],
     choices: [u8; 6],
-    apps_on: [bool; 10],
+    /// Real backend: stored profiles, settings, connection engine. In previews it holds demo data and the handshake is simulated.
+    pub store: Store,
+    pub engine: Engine,
+    live: bool,
+    servers: Vec<Server>,
+    apps: Vec<(String, String)>,
+    toast: Option<(String, f32)>,
+    order_ids: Vec<u64>,
+    busy: f32,
     bypass: bool,
     preset: usize,
     strategy: usize,
@@ -258,8 +270,8 @@ pub struct App {
 /// Rough chip geometry (x, width) of subscription chip `i`: the glass and its label use the same numbers.
 fn chip_geom(i: usize) -> (f32, f32) {
     let mut x = MX;
-    for g in 0..3 {
-        let w = (GROUPS[g].len() + 4) as f32 * 6.9 + 32.0;
+    for g in 0..group_count() {
+        let w = (group_name(g).chars().count() + 4) as f32 * 6.9 + 32.0;
         if g == i { return (x, w); }
         x += w + 6.0;
     }
@@ -274,13 +286,15 @@ impl App {
         scene.appearance.adapt_to_content = false; // 0.2.6 has no ink read-back: glass follows the scheme
         let mut app = Self {
             top_cache: Default::default(), fx: Fx::default(), diag: String::from("desktop"), fps_text: String::new(), quality_changed: false,
-            scene, tab: Tab::Configs, conn: Conn::Off, dark, selected: 0, group: 0, order: (0..SERVERS.len()).collect(),
-            flags: FLAG_DEFAULT, choices: CHOICE_DEFAULT, apps_on: [true, false, false, true, false, false, false, false, false, false],
+            scene, tab: Tab::Configs, conn: Conn::Off, dark, selected: 0, group: 0, order: vec![],
+            flags: FLAG_DEFAULT, choices: CHOICE_DEFAULT, store: demo::store(), engine: Engine::new(Arc::new(MockCore::default()), Arc::new(NullPlatform::default())), live: false, servers: vec![],
+            apps: APPS.iter().map(|a| (a.2.to_string(), a.0.to_string())).collect(), toast: None, order_ids: vec![], busy: 0.0,
             bypass: false, preset: 0, strategy: 1, rules_on: [true; 5], log_filter: 0, logs_cleared: false,
             scroll: 0.0, auto_connect: true, time: 0.0,
             menu_btn: None, top_cap: None, chip: None, slider: None, drawer: None, pop: None, pop_kind: 0,
             flat_drawer: false, flat_pop: false, btn_gone: false, hdr_vis: true, idle: 1.0, strip: Default::default(), strip_stale: std::cell::Cell::new(true), drawer_a: 0.0, chip_x: 12.0, chip_w: 100.0, knob: 0.0, drag: false, nudge: 0.0, content_dirty: true,
         };
+        app.refresh();
         app.sync_glass();
         let (x, w) = chip_geom(0);
         app.chip_x = x;
@@ -419,9 +433,9 @@ impl App {
         let b = |v: bool| if v { '1' } else { '0' };
         let bits = |a: &[bool]| a.iter().map(|v| b(*v)).collect::<String>();
         let ch: String = self.choices.iter().map(|c| char::from(b'0' + *c)).collect();
-        format!("dark={}\nrt={}\nrm={}\nselected={}\ngroup={}\nflags={}\nchoices={}\napps={}\nbypass={}\npreset={}\nstrategy={}\nrules={}\nbar={}\nmore={}\nmenu={}\nedge={}\nfps={}\nstrength={}\nquality={}\nupscale={}\n",
+        format!("dark={}\nrt={}\nrm={}\nselected={}\ngroup={}\nflags={}\nchoices={}\nbypass={}\npreset={}\nstrategy={}\nrules={}\nbar={}\nmore={}\nmenu={}\nedge={}\nfps={}\nstrength={}\nquality={}\nupscale={}\n",
             b(self.dark), b(self.scene.appearance.reduce_transparency), b(self.scene.appearance.reduce_motion), self.selected, self.group,
-            bits(&self.flags), ch, bits(&self.apps_on), b(self.bypass), self.preset, self.strategy, bits(&self.rules_on),
+            bits(&self.flags), ch, b(self.bypass), self.preset, self.strategy, bits(&self.rules_on),
             b(f.bar), b(f.more), b(f.menu), b(f.edge), b(f.fps), f.strength, f.quality, f.upscale)
     }
 
@@ -436,13 +450,12 @@ impl App {
                 "dark" => self.set_dark(on),
                 "rt" => self.scene.appearance.reduce_transparency = on,
                 "rm" => self.scene.appearance.reduce_motion = on,
-                "selected" => if n < SERVERS.len() { self.selected = n; },
+                "selected" => if !self.live && n < self.servers.len() { self.selected = n; },
                 "group" => if n < 3 { self.group = n; },
                 "flags" => bits(v, &mut self.flags),
                 "choices" => for (i, c) in v.trim().chars().take(6).enumerate() {
                     if let Some(d) = c.to_digit(10) { if (d as usize) < CHOICES[i].len() { self.choices[i] = d as u8; } }
                 },
-                "apps" => bits(v, &mut self.apps_on),
                 "bypass" => self.bypass = on,
                 "preset" => if n < PRESETS.len() { self.preset = n; },
                 "strategy" => if n < 3 { self.strategy = n; },
@@ -486,6 +499,7 @@ impl App {
         (self.knob.to_bits(), self.nudge.to_bits(), self.chip_x.to_bits(), self.chip_w.to_bits(), self.drawer_a.to_bits()).hash(&mut h);
         self.diag.hash(&mut h);
         if self.fx.fps { self.fps_text.hash(&mut h); }
+        if let Some((m, t)) = &self.toast { m.hash(&mut h); ((t * 10.0) as u32).hash(&mut h); }
         self.fx.fps.hash(&mut h);
         for id in [self.menu_btn, self.top_cap, self.chip, self.slider, self.drawer, self.pop].into_iter().flatten() {
             if let Some(r) = self.scene.current_frame(id) { (r.x.to_bits(), r.y.to_bits(), r.width.to_bits(), r.height.to_bits()).hash(&mut h); }
@@ -590,7 +604,7 @@ impl App {
         }
         // 4. subscription chips
         if self.hdr_vis && self.tab == Tab::Configs && p.y >= 94.0 && p.y <= 142.0 {
-            for g in 0..3 {
+            for g in 0..group_count() {
                 let (x, w) = chip_geom(g);
                 if p.x >= x - 3.0 && p.x <= x + w + 3.0 { return self.do_act(Act::Group(g)); }
             }
@@ -644,26 +658,35 @@ impl App {
     fn do_act(&mut self, a: Act) -> bool {
         match a {
             Act::None => return false,
-            Act::Select(i) => self.selected = i,
+            Act::Select(i) => self.select(i),
             Act::Group(g) => {
                 self.group = g;
                 self.scroll = 0.0;
-                if let Some(first) = self.order.iter().copied().find(|&i| SERVERS[i].group == g) { if SERVERS[self.selected].group != g { self.selected = first; } }
+                if let Some(first) = self.order.iter().copied().find(|&i| self.servers[i].group == g) {
+                    if self.servers.get(self.selected).map_or(true, |s| s.group != g) { self.select(first); }
+                }
             }
             Act::Delete(i) => {
-                self.order.retain(|&j| j != i);
-                if self.selected == i { self.selected = self.order.first().copied().unwrap_or(0); }
+                if let Some(id) = self.servers.get(i).map(|s| s.id) { self.store.remove(id); self.persist(); self.refresh(); }
                 self.set_scroll(self.scroll);
             }
-            Act::Share(_) | Act::Edit(_) => {}
-            Act::Flag(i) => self.flags[i] = !self.flags[i],
-            Act::Cycle(i) => self.choices[i] = (self.choices[i] + 1) % CHOICES[i].len() as u8,
+            Act::Share(i) => {
+                if let Some(p) = self.servers.get(i).and_then(|s| self.store.get(s.id)) { let l = link::to_link(p); self.engine.platform.share(&l); }
+            }
+            Act::Edit(_) => self.say("The editor is not available yet"),
+            Act::Flag(i) => { self.flags[i] = !self.flags[i]; self.sync_opts(); }
+            Act::Cycle(i) => { self.choices[i] = (self.choices[i] + 1) % CHOICES[i].len() as u8; self.sync_opts(); }
             Act::Dark => { let d = !self.dark; self.set_dark(d); self.restyle(); }
             Act::ReduceTransparency => self.scene.appearance.reduce_transparency = !self.scene.appearance.reduce_transparency,
             Act::ReduceMotion => self.scene.appearance.reduce_motion = !self.scene.appearance.reduce_motion,
-            Act::App(i) => self.apps_on[i] = !self.apps_on[i],
-            Act::AppMode(b) => self.bypass = b,
-            Act::Preset(i) => self.preset = i,
+            Act::App(i) => {
+                if let Some(pkg) = self.apps.get(i).map(|a| a.0.clone()) {
+                    if let Some(k) = self.store.apps.iter().position(|a| *a == pkg) { self.store.apps.remove(k); } else { self.store.apps.push(pkg); }
+                    self.persist();
+                }
+            }
+            Act::AppMode(b) => { self.bypass = b; self.store.bypass_apps = b; self.persist(); }
+            Act::Preset(i) => { self.preset = i; self.sync_opts(); }
             Act::Rule(i) => self.rules_on[i] = !self.rules_on[i],
             Act::Strategy(i) => self.strategy = i,
             Act::LogFilter(i) => self.log_filter = i,
@@ -681,19 +704,135 @@ impl App {
     }
 
     fn pop_action(&mut self, kind: u8, i: usize) {
-        if kind == 2 {
-            match i {
-                1 => { let mut o = self.order.clone(); o.sort_by_key(|&j| if SERVERS[j].ping == 0 { u32::MAX } else { SERVERS[j].ping }); self.order = o; }
-                2 => { self.order.retain(|&j| SERVERS[j].ping != 0); if !self.order.contains(&self.selected) { self.selected = self.order.first().copied().unwrap_or(0); } }
+        let g = self.group;
+        match (kind, i) {
+            (1, 0) => self.engine.platform.scan_qr(),
+            (1, 1) => { let t = self.engine.platform.clipboard(); self.import_text(&t); }
+            (1, 2) => { let t = self.engine.platform.clipboard(); self.add_subscription(t.trim()); }
+            (1, 3) => self.say("The manual editor is not available yet"),
+            (2, 0) => {
+                let ps: Vec<_> = self.store.profiles.iter().filter(|p| p.group == g).cloned().collect();
+                if ps.is_empty() { self.say("No configs to test"); } else { self.engine.test_pings(ps); self.busy = 40.0; }
+            }
+            (2, 1) => {
+                let rank = |p: u32| if p == 0 || p >= TIMEOUT { u32::MAX } else { p };
+                let mut ids: Vec<(u32, u64)> = self.servers.iter().map(|s| (rank(s.ping), s.id)).collect();
+                ids.sort(); self.order_ids = ids.into_iter().map(|x| x.1).collect(); self.refresh();
+            }
+            (2, 2) => {
+                let dead: Vec<u64> = self.servers.iter().filter(|s| s.ping >= TIMEOUT).map(|s| s.id).collect();
+                for id in &dead { self.store.remove(*id); }
+                self.persist(); self.refresh(); self.say(&format!("Removed {}", dead.len()));
+            }
+            (2, 3) => { self.engine.update_subscriptions(&self.store); self.busy = 30.0; self.say("Updating subscriptions…"); }
+            _ => {}
+        }
+        self.set_scroll(self.scroll);
+        self.dirty();
+    }
+
+    // ---------- backend ----------
+    /// Switch from demo data to the real store/engine/platform (Android host).
+    pub fn attach(&mut self, core: Arc<dyn Core>, platform: Arc<dyn Platform>, dir: std::path::PathBuf) {
+        self.store = Store::load(dir);
+        self.engine = Engine::new(core, platform);
+        self.live = true;
+        self.auto_connect = false;
+        self.bypass = self.store.bypass_apps;
+        let installed = self.engine.platform.installed_apps();
+        let list: Vec<(String, String)> = installed.lines().filter_map(|l| l.split_once('\t').map(|(a, b)| (a.to_string(), b.to_string()))).collect();
+        self.apps = list;
+        self.refresh();
+        self.sync_opts();
+    }
+    fn say(&mut self, m: &str) { self.toast = Some((m.to_string(), 2.6)); self.engine.log(m); self.content_dirty = true; }
+    fn persist(&self) { if self.live { let _ = self.store.save(); } }
+    fn select(&mut self, i: usize) {
+        self.selected = i;
+        if let Some(id) = self.servers.get(i).map(|s| s.id) { self.store.selected = id; self.persist(); }
+    }
+    /// Rebuilds the card list from the store, keeping the user's ordering and selection.
+    fn refresh(&mut self) {
+        GROUP_NAMES.with(|g| *g.borrow_mut() = self.store.groups.iter().map(|g| g.name.clone()).collect());
+        self.servers = self.store.profiles.iter().map(|p| {
+            let (t, sec) = p.badges();
+            Server { id: p.id, name: p.name.chars().filter(|c| !('\u{1F1E6}'..='\u{1F1FF}').contains(c)).collect::<String>().trim().to_string(), host: p.display_host(), proto: p.proto.label(), transport: t, security: sec, ping: p.ping, code: code_of(&p.name), hue: hue_of(&p.host), group: p.group.min(2) }
+        }).collect();
+        let present: Vec<u64> = self.servers.iter().map(|s| s.id).collect();
+        self.order_ids.retain(|id| present.contains(id));
+        for id in present { if !self.order_ids.contains(&id) { self.order_ids.push(id); } }
+        self.order = self.order_ids.iter().filter_map(|id| self.servers.iter().position(|s| s.id == *id)).collect();
+        self.selected = self.servers.iter().position(|s| s.id == self.store.selected).or_else(|| self.order.first().copied()).unwrap_or(0);
+        if self.group >= group_count() { self.group = 0; }
+        self.dirty();
+    }
+    fn import_text(&mut self, text: &str) {
+        let t = text.trim();
+        if t.starts_with("http://") || t.starts_with("https://") { return self.add_subscription(t); }
+        let n = self.store.import_text(t, self.group);
+        if n > 0 { self.persist(); self.refresh(); }
+        self.say(&if n > 0 { format!("Imported {n} config{}", if n == 1 { "" } else { "s" }) } else { "No supported link found".to_string() });
+    }
+    fn add_subscription(&mut self, url: &str) {
+        if !(url.starts_with("http://") || url.starts_with("https://")) { return self.say("Copy the subscription link first"); }
+        if self.store.groups.len() >= 3 { return self.say("At most 3 groups"); }
+        let name: String = url.split("://").nth(1).unwrap_or(url).split(['/', '?']).next().unwrap_or("sub").chars().take(14).collect();
+        let g = self.store.add_group(&name, url);
+        self.group = g; self.persist(); self.refresh();
+        self.engine.update_subscriptions(&self.store); self.busy = 30.0;
+        self.say("Downloading subscription…");
+    }
+    /// Core options from the Settings and Routing screens.
+    fn ui_opts(&self) -> Opts {
+        let mut o = self.store.opts.clone();
+        o.log_level = ["none", "error", "warning", "info", "debug"][self.choices[C_LOG] as usize].into();
+        o.dns = match self.choices[C_DNS] { 0 => vec!["1.1.1.1".into(), "1.0.0.1".into()], 1 => vec!["8.8.8.8".into(), "8.8.4.4".into()], 2 => vec!["9.9.9.9".into(), "149.112.112.112".into()], _ => o.dns };
+        o.bypass_lan = self.flags[F_LAN] || self.preset != 1;
+        o.block_ads = self.flags[F_ADS] || self.preset == 3;
+        o.bypass_ir = self.preset == 0;
+        o.ipv6 = self.flags[F_IPV6]; o.mux = self.flags[F_MUX]; o.sniffing = self.flags[F_SNIFF];
+        o.domain_strategy = STRATEGIES[self.strategy].into();
+        o
+    }
+    fn sync_opts(&mut self) { if self.live { self.store.opts = self.ui_opts(); self.persist(); } }
+
+    /// Moves backend events into the UI. True while something is still pending.
+    fn pump(&mut self, dt: f32) -> bool {
+        for e in bus::drain() {
+            match e { Ext::Vpn(up) => self.engine.vpn_event(up), Ext::Qr(t) => self.import_text(&t) }
+        }
+        for e in self.engine.poll(&mut self.store) {
+            match e {
+                Event::Ping(..) | Event::SubscriptionUpdated(..) => { self.persist(); self.refresh(); }
+                Event::Toast(m) => self.say(&m),
                 _ => {}
             }
-            self.set_scroll(self.scroll);
         }
-        self.dirty();
+        match (self.engine.state, self.conn) {
+            (State::On, Conn::Connecting(_)) => self.set_connected(),
+            (State::Off | State::Failed, Conn::Connecting(_) | Conn::On(_)) => { self.conn = Conn::Off; self.after_conn_change(); }
+            _ => {}
+        }
+        if self.engine.pinging() { self.busy = self.busy.max(1.0); } else if self.busy > 0.0 { self.busy -= dt; }
+        if let Some((_, t)) = &mut self.toast { *t -= dt; if *t <= 0.0 { self.toast = None; self.content_dirty = true; } }
+        self.busy > 0.0 || self.toast.is_some()
     }
 
     // ---------- connection ----------
     fn toggle_conn(&mut self) {
+        if self.live {
+            match self.conn {
+                Conn::Off => {
+                    if self.store.profiles.is_empty() { return self.say("Add a config first"); }
+                    self.sync_opts();
+                    self.engine.connect(&self.store);
+                    if self.engine.state == State::Connecting { self.conn = Conn::Connecting(0.0); }
+                }
+                _ => { self.engine.disconnect(); self.conn = Conn::Off; }
+            }
+            self.after_conn_change();
+            return;
+        }
         self.conn = match self.conn { Conn::Off => Conn::Connecting(0.0), Conn::Connecting(_) | Conn::On(_) => Conn::Off };
         self.after_conn_change();
     }
@@ -755,6 +894,7 @@ impl App {
     /// Advance by `dt` seconds. True while something moves: only then ask the host for another frame.
     pub fn update(&mut self, dt: f32) -> bool {
         let mut moving = self.scene.update(dt);
+        if self.live || self.toast.is_some() { moving |= self.pump(dt); }
         let mut fade_to_connected = false;
         match &mut self.conn {
             Conn::Connecting(t) => {
@@ -820,14 +960,16 @@ impl App {
         let mut v: Vec<Item> = vec![];
         match self.tab {
             Tab::Configs => {
-                for &i in self.order.iter().filter(|&&i| SERVERS[i].group == self.group) { v.push(Item::Card(i, i == self.selected)); }
+                for &i in self.order.iter().filter(|&&i| self.servers[i].group == self.group) { v.push(Item::Card(i, i == self.selected)); }
             }
             Tab::PerApp => {
                 v.push(Item::Segment(vec![("Proxy selected apps", Act::AppMode(false)), ("Bypass selected apps", Act::AppMode(true))], self.bypass as usize));
                 v.push(Item::Note(if self.bypass { "Selected apps skip the tunnel." } else { "Only selected apps use the tunnel." }));
                 v.push(Item::Header("APPS"));
-                v.push(Item::Group(APPS.iter().enumerate().map(|(i, (n, l, pkg, c))| Row {
-                    title: (*n).into(), sub: Some((*pkg).into()), lead: Lead::Letter(l, *c), trail: Trail::Toggle(self.apps_on[i]), act: Act::App(i), h: 64.0 }).collect()));
+                if self.apps.is_empty() { v.push(Item::Note("No apps found.")); }
+                v.push(Item::Group(self.apps.iter().enumerate().map(|(i, (pkg, name))| Row {
+                    title: name.clone(), sub: Some(pkg.clone()), lead: Lead::Letter(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), hue_of(pkg)),
+                    trail: Trail::Toggle(self.store.apps.contains(pkg)), act: Act::App(i), h: 64.0 }).collect()));
             }
             Tab::Routing => {
                 v.push(Item::Header("DOMAIN STRATEGY"));
@@ -841,8 +983,16 @@ impl App {
             }
             Tab::Logs => {
                 v.push(Item::Segment(vec![("All", Act::LogFilter(0)), ("Info", Act::LogFilter(1)), ("Warning", Act::LogFilter(2)), ("Error", Act::LogFilter(3))], self.log_filter));
+                let entries: Vec<(String, u8, String)> = if self.live {
+                    self.engine.log.iter().map(|l| {
+                        let (t, m) = l.split_once(' ').unwrap_or(("", l));
+                        let lw = m.to_lowercase();
+                        let lvl = if lw.contains("fail") || lw.contains("error") || lw.contains("denied") { 3 } else if lw.contains("warn") || lw.contains("timeout") { 2 } else { 1 };
+                        (t.to_string(), lvl, m.to_string())
+                    }).collect()
+                } else { LOGS.iter().map(|(t, l, m)| (t.to_string(), *l, m.to_string())).collect() };
                 let lines: Vec<Row> = if self.logs_cleared { vec![] } else {
-                    LOGS.iter().filter(|(_, l, _)| self.log_filter == 0 || *l as usize == self.log_filter)
+                    entries.iter().rev().filter(|(_, l, _)| self.log_filter == 0 || *l as usize == self.log_filter)
                         .map(|(t, l, m)| Row { title: format!("{t}  {m}"), sub: None, lead: Lead::Dot([[150, 154, 174, 255], [51, 85, 224, 255], [255, 149, 0, 255], [255, 59, 48, 255]][*l as usize]), trail: Trail::None, act: Act::None, h: 28.0 }).collect()
                 };
                 if lines.is_empty() { v.push(Item::Spacer(24.0)); v.push(Item::Note("No log entries.")); } else { v.push(Item::Spacer(4.0)); v.push(Item::Group(lines)); }
@@ -871,7 +1021,7 @@ impl App {
                     fl(F_SNIFF, "Sniffing", Some("Detect the domain from traffic"), "eye-outline", green),
                     ch(C_FP, "TLS fingerprint", Some("uTLS client hello"), "finger-print-outline", indigo),
                     fl(F_INSECURE, "Allow insecure", Some("Skip certificate checks"), "warning-outline", red),
-                    row("SOCKS port", None, ic("terminal-outline", teal), Trail::Value("10808".into()), Act::None),
+                    row("SOCKS port", None, ic("terminal-outline", teal), Trail::Value(self.store.opts.socks_port.to_string()), Act::None),
                     row("HTTP port", None, ic("terminal-outline", blue), Trail::Value("10809".into()), Act::None),
                 ]));
                 v.push(Item::Header("DNS"));
@@ -907,9 +1057,8 @@ impl App {
                 v.push(Item::Hero);
                 v.push(Item::Header("CORE"));
                 v.push(Item::Group(vec![
-                    row("Xray-core", None, ic("cube-outline", blue), Trail::Value("1.8.24".into()), Act::None),
-                    row("Geo data", None, ic("globe-outline", teal), Trail::Value("2 days old".into()), Act::None),
-                    row("Subscription", None, ic("time-outline", orange), Trail::Value("23 days left".into()), Act::None),
+                    row("Core", None, ic("cube-outline", blue), Trail::Value(if self.live { self.engine.core.version() } else { "preview".into() }), Act::None),
+                    row("Configs", None, ic("layers-outline", teal), Trail::Value(self.store.profiles.len().to_string()), Act::None),
                 ]));
                 v.push(Item::Header("LINKS"));
                 v.push(Item::Group(vec![
@@ -977,7 +1126,7 @@ impl App {
             }
             Lead::Letter(l, c) => {
                 cv.rr(lx, cy - 17.0, 34.0, 34.0, 10.0, *c);
-                text.draw(cv.pm, cv.s, l, lx, cy, 34.0, 16.0, 700, [255, 255, 255, 255], Align::Center);
+                text.draw(cv.pm, cv.s, l.as_str(), lx, cy, 34.0, 16.0, 700, [255, 255, 255, 255], Align::Center);
                 lx + 46.0
             }
         };
@@ -1027,7 +1176,7 @@ impl App {
     /// One server. Collapsed: name, address, two tags, ping. Selected: the card grows and offers Share / Edit / Delete
     /// as three real 44 pt buttons (nothing is crammed into the row).
     fn draw_card(&self, cv: &mut Canvas, text: &mut Text, i: usize, sel: bool, y: f32) {
-        let s = &SERVERS[i];
+        let s = &self.servers[i];
         let hh = if sel { CARD_SEL_H } else { CARD_H };
         let r = 22.0;
         cv.rr(MX, y + 1.5, CW, hh, r, alpha([40, 50, 110, 255], if self.dark { 0.0 } else { 0.07 }));
@@ -1041,16 +1190,16 @@ impl App {
         // flag with a soft ring
         let (fx, fy) = (MX + 36.0, y + 40.0);
         cv.circle(fx, fy, 22.0, self.pick([224, 226, 240, 255], [46, 49, 66, 255]));
-        if !cv.flag(s.code, fx, fy, 40.0) {
+        if s.code.is_empty() || !cv.flag(&s.code, fx, fy, 40.0) {
             cv.circle(fx, fy, 20.0, s.hue);
-            text.draw(cv.pm, cv.s, s.code, fx - 20.0, fy, 40.0, 14.0, 700, [255, 255, 255, 255], Align::Center);
+            text.draw(cv.pm, cv.s, &initials(&s.name), fx - 20.0, fy, 40.0, 14.0, 700, [255, 255, 255, 255], Align::Center);
         }
         let tx0 = MX + 68.0;
-        text.draw(cv.pm, cv.s, s.name, tx0, y + 21.0, 200.0, 16.0, 700, if sel { self.primary() } else { self.ink() }, Align::Left);
-        text.draw(cv.pm, cv.s, s.host, tx0, y + 41.0, 200.0, 13.0, 400, self.ink2(), Align::Left);
+        text.draw(cv.pm, cv.s, &s.name, tx0, y + 21.0, 200.0, 16.0, 700, if sel { self.primary() } else { self.ink() }, Align::Left);
+        text.draw(cv.pm, cv.s, &s.host, tx0, y + 41.0, 200.0, 13.0, 400, self.ink2(), Align::Left);
         // tags: protocol + transport only (security is in the editor)
         let mut tx = tx0;
-        for (k, t) in [s.proto, s.transport].into_iter().enumerate() {
+        for (k, t) in [s.proto, s.transport.as_str()].into_iter().enumerate() {
             let c = if k == 0 { Self::proto_color(t) } else { [110, 114, 130, 255] };
             let (bg, fg) = self.pill(c);
             let tw = text.measure(t, 11.5, 600);
@@ -1059,7 +1208,7 @@ impl App {
             tx += tw + 16.0 + 6.0;
         }
         // ping pill
-        let label = if s.ping == 0 { "timeout".to_string() } else { format!("{} ms", s.ping) };
+        let label = if s.ping == 0 { "— ms".to_string() } else if s.ping >= TIMEOUT { "timeout".to_string() } else { format!("{} ms", s.ping) };
         let (bg, fg) = self.pill(Self::ping_color(s.ping));
         let pw = text.measure(&label, 13.0, 700) + 32.0;
         let pr = MX + CW - 14.0;
@@ -1087,7 +1236,7 @@ impl App {
         cv.circle(MX + 34.0, y + 31.0, 18.0, alpha(g, 0.16));
         cv.icon("shield-checkmark", MX + 34.0, y + 31.0, 20.0, g);
         text.draw(cv.pm, cv.s, "Connected", MX + 62.0, y + 24.0, 160.0, 16.0, 700, g, Align::Left);
-        text.draw(cv.pm, cv.s, SERVERS[self.selected].name, MX + 62.0, y + 43.0, 180.0, 13.0, 400, self.ink2(), Align::Left);
+        text.draw(cv.pm, cv.s, &self.servers[self.selected].name, MX + 62.0, y + 43.0, 180.0, 13.0, 400, self.ink2(), Align::Left);
         let s = t as u32 + 754;
         text.draw(cv.pm, cv.s, &format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), MX + CW - 140.0, y + 31.0, 124.0, 16.0, 600, self.ink(), Align::Right);
         cv.rr(MX + 16.0, y + 64.0, CW - 32.0, 0.7, 0.0, self.sep());
@@ -1195,6 +1344,14 @@ impl App {
             text.draw(cv.pm, cv.s, &self.fps_text, 12.0, 30.0, w, 11.0, 600, [255, 255, 255, 255], Align::Center);
         }
 
+        if let Some((m, t)) = &self.toast {
+            let w = (text.measure(m, 13.0, 600) + 32.0).min(CW);
+            let a = (t / 0.3).min(1.0);
+            let y = slider_y() - 52.0;
+            cv.rr((W - w) * 0.5, y, w, 34.0, 17.0, alpha(if self.dark { [235, 238, 250, 255] } else { [24, 28, 44, 255] }, 0.94 * a));
+            text.draw(cv.pm, cv.s, m, (W - w) * 0.5, y + 17.0, w, 13.0, 600, if self.dark { [20, 24, 40, 255] } else { [255, 255, 255, 255] }, Align::Center);
+        }
+
         if !open {
             if self.hdr_vis {
                 // header: menu button, title, capsule
@@ -1219,7 +1376,7 @@ impl App {
 
                 if self.tab == Tab::Configs {
                     // subscription chips: the selected one sits on glass
-                    let counts = |g: usize| self.order.iter().filter(|&&i| SERVERS[i].group == g).count();
+                    let counts = |g: usize| self.order.iter().filter(|&&i| self.servers[i].group == g).count();
                     let cr = self.chip_rect();
                     if self.chip.is_none() {
                         cv.rr(cr.x, cr.y, cr.width, cr.height, cr.height * 0.5, self.pick([220, 228, 252, 255], [40, 52, 104, 255]));
@@ -1228,7 +1385,7 @@ impl App {
                         let (x, w) = chip_geom(g);
                         if (self.pop.is_some() || self.flat_pop) && x + w > self.pop_rect().x + 4.0 { continue; }
                         let sel = g == self.group;
-                        let label = format!("{} ({})", GROUPS[g], counts(g));
+                        let label = format!("{} ({})", group_name(g), counts(g));
                         let col = if sel { self.pick([28, 44, 150, 255], [200, 212, 255, 255]) } else { self.primary() };
                         text.draw(cv.pm, cv.s, &label, x, cr.y + cr.height * 0.5, w, 15.0, if sel { 700 } else { 500 }, col, Align::Center);
                     }

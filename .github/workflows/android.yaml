@@ -1,18 +1,73 @@
 name: Build APK
-# cargo-ndk builds libaras.so, Gradle only packages it into an APK and a prerelease "latest" is published.
+# 1. core: the Go Xray core as a C library (libaras_core.so), built from ArasTey/xray-core + the pinned bindings.
+# 2. apk: cargo-ndk builds libaras.so (Rust UI + logic), Gradle packages it with the Kotlin shell and hev-socks5-tunnel.
 on:
   push:
-    branches: [main, clean, ios-ui]
+    branches: [main, clean, ios-ui, rust-core]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  XRAY_CORE_REPO: ArasTey/xray-core
+  XRAY_CORE_REF: aras-core-26.11.21
+  BINDINGS_REPO: ArasTey/AndroidLibXrayLite
+  BINDINGS_REF: 33f200abc13762b5c79a11597f2273fdef1d21e7
+  NDK_VERSION: 27.2.12479018
+  GEOIP_URL: https://github.com/Chocolate4U/Iran-v2ray-rules/releases/latest/download/geoip.dat
+  GEOSITE_URL: https://github.com/Chocolate4U/Iran-v2ray-rules/releases/latest/download/geosite.dat
+
 jobs:
-  apk:
+  core:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: "${{ env.XRAY_CORE_REPO }}", ref: "${{ env.XRAY_CORE_REF }}", path: xray-core-src, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: "${{ env.BINDINGS_REPO }}", ref: "${{ env.BINDINGS_REF }}", path: core-bindings, persist-credentials: false }
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.27", cache: false }
+      - uses: android-actions/setup-android@v3
+        with: { packages: "platform-tools" }
+      - name: Install the NDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" > /dev/null
+      - name: Build libaras_core.so (arm64-v8a)
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          test -x "$CC"
+          cp -r core/cabi core-bindings/cabi
+          cd core-bindings
+          # compile against *this* checkout of the core so the Aras patches are in the library
+          go mod edit -replace=github.com/xtls/xray-core=../xray-core-src
+          go mod edit -dropreplace=github.com/patterniha/xray-core 2>/dev/null || true
+          go mod tidy
+          CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$CC" \
+            go build -buildmode=c-shared -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o "$GITHUB_WORKSPACE/libaras_core.so" ./cabi
+          ls -l "$GITHUB_WORKSPACE/libaras_core.so"
+      - uses: actions/upload-artifact@v4
+        with: { name: aras-core, path: libaras_core.so }
+
+  apk:
+    needs: core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with: { name: aras-core, path: android/app/src/main/jniLibs/arm64-v8a }
+
+      - name: Geo data (APK assets)
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/assets
+          for e in "geoip.dat:$GEOIP_URL" "geosite.dat:$GEOSITE_URL"; do
+            curl -fsSL --retry 3 -o "android/app/src/main/assets/${e%%:*}" "${e#*:}"
+          done
+          ls -l android/app/src/main/assets
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -49,6 +104,7 @@ jobs:
           path: android/app/build/outputs/apk/release/*.apk
 
       - name: Publish release "live-latest"
+        if: github.ref == 'refs/heads/ios-ui' || github.ref == 'refs/heads/rust-core'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest

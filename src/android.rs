@@ -77,6 +77,8 @@ impl Host {
 struct State {
     host: Option<Host>,
     prefs_path: Option<std::path::PathBuf>,
+    files_dir: Option<std::path::PathBuf>,
+    platform: Option<std::sync::Arc<dyn crate::logic::engine::Platform>>,
     /// last label-layer stamp that was uploaded; the labels are only redrawn when it changes
     ov_stamp: Option<u64>,
     /// FPS meter: frames and CPU time of the current window
@@ -99,12 +101,26 @@ struct State {
 }
 
 impl State {
+    /// Connects the UI to the Go core (libaras_core.so, loaded by MainActivity's process) and the Kotlin shell.
+    fn attach_backend(&self, a: &mut App) {
+        use crate::logic::engine::{Core, GoCore, MockCore};
+        let (Some(dir), Some(platform)) = (self.files_dir.clone(), self.platform.clone()) else { log::error!("no files dir / platform: running in preview mode"); return };
+        let core: std::sync::Arc<dyn Core> = match GoCore::open("libaras_core.so") {
+            Ok(c) => std::sync::Arc::new(c),
+            Err(e) => { log::error!("libaras_core.so: {e}"); std::sync::Arc::new(MockCore::default()) }
+        };
+        core.init(&dir.to_string_lossy(), "");
+        log::info!("core: {}", core.version());
+        a.attach(core, platform, dir);
+    }
+
     fn init(&mut self, window: ndk::native_window::NativeWindow) {
         self.host = None;
         if self.app.is_none() || self.text.is_none() {
             let mut a = App::new(false);
             a.fx.quality = 0; // Low by default (1.5 px/pt): the phone is the slow case
             if let Some(text) = self.prefs_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) { a.load_prefs(&text); }
+            self.attach_backend(&mut a);
             self.saved = a.prefs();
             self.app = Some(a);
             self.text = Some(Text::new());
@@ -253,9 +269,12 @@ fn android_main(app: AndroidApp) {
     std::panic::set_hook(Box::new(|info| log::error!("panic: {info}")));
     let mut st = State::default();
     st.prefs_path = app.internal_data_path().map(|d| d.join("settings.txt"));
+    st.files_dir = app.internal_data_path();
+    st.platform = crate::jni_bridge::AndroidPlatform::new(app.vm_as_ptr(), app.activity_as_ptr())
+        .map(|p| std::sync::Arc::new(p) as std::sync::Arc<dyn crate::logic::engine::Platform>);
     let mut quit = false;
     while !quit {
-        let timeout = if st.needs_frame() { Some(Duration::ZERO) } else { None };
+        let timeout = if st.needs_frame() { Some(Duration::ZERO) } else { Some(Duration::from_millis(300)) };
         app.poll_events(timeout, |event| {
             if let PollEvent::Main(ev) = event {
                 match ev {
@@ -269,11 +288,13 @@ fn android_main(app: AndroidApp) {
                             if st.host.is_none() || (w.width(), w.height()) != st.win_size { st.init(w); } else { st.dirty = true; }
                         }
                     }
+                    MainEvent::Resume { .. } | MainEvent::GainedFocus => st.dirty = true,
                     MainEvent::Destroy => quit = true,
                     _ => {}
                 }
             }
         });
+        if crate::logic::bus::pending() { st.dirty = true; }
         if let Ok(mut it) = app.input_events_iter() {
             while it.next(|e| st.input(e)) {}
         }
