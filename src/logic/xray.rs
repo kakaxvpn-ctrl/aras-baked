@@ -11,6 +11,8 @@ pub struct Opts {
     /// Needs geoip.dat / geosite.dat in the asset dir.
     pub bypass_ir: bool,
     pub ipv6: bool,
+    /// geoip.dat and geosite.dat are present in the asset dir (set by the engine, not stored).
+    pub geo: bool,
     pub sniffing: bool,
     pub mux: bool,
     pub log_level: String,
@@ -20,7 +22,7 @@ pub struct Opts {
 impl Default for Opts {
     fn default() -> Self {
         Opts { socks_port: 10808, dns: vec!["1.1.1.1".into(), "8.8.8.8".into()], bypass_lan: true, block_ads: false, bypass_ir: false,
-               ipv6: false, sniffing: true, mux: false, log_level: "warning".into(), domain_strategy: "IPIfNonMatch".into() }
+               ipv6: false, geo: false, sniffing: true, mux: false, log_level: "warning".into(), domain_strategy: "IPIfNonMatch".into() }
     }
 }
 
@@ -98,9 +100,13 @@ pub fn build(p: &Profile, o: &Opts) -> Value {
     let mut srv = json!({ "type": "field", "outboundTag": "direct" });
     srv[if is_ip { "ip" } else { "domain" }] = json!([p.host]);
     rules.push(srv);
-    if o.bypass_lan { rules.push(json!({ "type": "field", "outboundTag": "direct", "ip": ["geoip:private"] })); }
-    if o.block_ads { rules.push(json!({ "type": "field", "outboundTag": "block", "domain": ["geosite:category-ads-all"] })); }
-    if o.bypass_ir {
+    if o.bypass_lan {
+        // Explicit ranges: works without geoip.dat.
+        rules.push(json!({ "type": "field", "outboundTag": "direct", "ip": [
+            "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "224.0.0.0/4", "::1/128", "fc00::/7", "fe80::/10"] }));
+    }
+    if o.block_ads && o.geo { rules.push(json!({ "type": "field", "outboundTag": "block", "domain": ["geosite:category-ads-all"] })); }
+    if o.bypass_ir && o.geo {
         rules.push(json!({ "type": "field", "outboundTag": "direct", "domain": ["regexp:\\.ir$", "geosite:category-ir"] }));
         rules.push(json!({ "type": "field", "outboundTag": "direct", "ip": ["geoip:ir"] }));
     }
@@ -164,11 +170,31 @@ mod tests {
     #[test]
     fn options() {
         let p = parse("trojan://p@1.1.1.1:1#n").unwrap();
-        let o = Opts { block_ads: true, bypass_ir: true, mux: true, ..Opts::default() };
+        let o = Opts { block_ads: true, bypass_ir: true, mux: true, geo: true, ..Opts::default() };
         let c = build(&p, &o);
         let tags: Vec<_> = c["routing"]["rules"].as_array().unwrap().iter().map(|r| r["outboundTag"].as_str().unwrap().to_string()).collect();
         assert!(tags.contains(&"block".to_string()));
         assert_eq!(c["outbounds"][0]["mux"]["enabled"], true);
         assert_eq!(probe(&p)["outbounds"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod dump {
+    #[test]
+    fn dump_ss() {
+        let p = crate::logic::link::parse("ss://YWVzLTI1Ni1nY206cHc@149.40.57.1:19999#VC").unwrap();
+        std::fs::write(std::env::var("DUMP").unwrap_or("/dev/null".into()), serde_json::to_string_pretty(&super::build(&p, &super::Opts::default())).unwrap()).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod nogeo {
+    use super::*;
+    #[test]
+    fn no_geo_files_needed_by_default() {
+        let p = crate::logic::link::parse("trojan://p@h.io:1#n").unwrap();
+        let c = build(&p, &Opts { block_ads: true, bypass_ir: true, ..Opts::default() }).to_string();
+        assert!(!c.contains("geoip:") && !c.contains("geosite:"), "{c}");
     }
 }

@@ -109,9 +109,17 @@ impl Engine {
     pub fn connect(&mut self, store: &Store) {
         if self.state == State::Connecting || self.state == State::On { return; }
         let Some(p) = store.selected_profile() else { self.fail("No config selected"); return };
-        let cfg = xray::build(p, &store.opts).to_string();
+        let mut opts = store.opts.clone();
+        opts.geo = store.dir().join("geoip.dat").exists() && store.dir().join("geosite.dat").exists();
+        if !opts.geo && (opts.block_ads || opts.bypass_ir) { self.log("Geo data missing: ad-block / Iran rules skipped"); }
+        let cfg = xray::build(p, &opts).to_string();
         self.log(format!("Starting core for {} ({}:{})", p.name, p.host, p.port));
-        if let Err(e) = self.core.start(&cfg, 0) { self.fail(&format!("Core failed: {e}")); return; }
+        if let Err(e) = self.core.start(&cfg, 0) {
+            self.log(format!("Core error (full): {e}"));
+            // The toast is one line: show the innermost cause, the full chain is in Logs.
+            let tail = e.rsplit(" > ").next().unwrap_or(&e).trim();
+            self.fail(&format!("Core failed: {tail}")); return;
+        }
         self.started_core = true;
         self.state = State::Connecting; self.traffic = Traffic::default();
         let _ = self.tx.send(Event::State(State::Connecting));

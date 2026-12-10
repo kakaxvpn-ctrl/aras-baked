@@ -26,14 +26,17 @@ class MainActivity : NativeActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
     }
 
+    /** Xray reads geoip.dat / geosite.dat from filesDir. They are compressed in the APK, so copy by stream (openFd would fail). */
     private fun copyGeoAssets() {
+        val updated = try { packageManager.getPackageInfo(packageName, 0).lastUpdateTime } catch (_: Exception) { 0L }
         for (n in arrayOf("geoip.dat", "geosite.dat")) {
             val out = File(filesDir, n)
+            if (out.exists() && out.length() > 0 && out.lastModified() >= updated) continue
             try {
-                val size = assets.openFd(n).use { it.length }
-                if (out.length() == size) continue
-            } catch (_: Exception) { continue }
-            try { assets.open(n).use { i -> out.outputStream().use { o -> i.copyTo(o) } } } catch (_: Exception) {}
+                val tmp = File(filesDir, "$n.tmp")
+                assets.open(n).use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                tmp.renameTo(out)
+            } catch (_: Exception) {}
         }
     }
 

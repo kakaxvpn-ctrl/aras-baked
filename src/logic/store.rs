@@ -47,6 +47,7 @@ impl Store {
             bypass_ir: o["bypass_ir"].as_bool().unwrap_or(d.bypass_ir), ipv6: o["ipv6"].as_bool().unwrap_or(d.ipv6),
             sniffing: o["sniffing"].as_bool().unwrap_or(d.sniffing), mux: o["mux"].as_bool().unwrap_or(d.mux),
             log_level: o["log_level"].as_str().map(String::from).unwrap_or(d.log_level),
+            geo: false,
             domain_strategy: o["domain_strategy"].as_str().map(String::from).unwrap_or(d.domain_strategy),
         };
         s.next_id = s.profiles.iter().map(|p| p.id).max().unwrap_or(0) + 1;
@@ -68,6 +69,7 @@ impl Store {
         std::fs::rename(tmp, self.file())
     }
 
+    pub fn dir(&self) -> &std::path::Path { &self.dir }
     pub fn get(&self, id: u64) -> Option<&Profile> { self.profiles.iter().find(|p| p.id == id) }
     pub fn selected_profile(&self) -> Option<&Profile> { self.get(self.selected).or(self.profiles.first()) }
 

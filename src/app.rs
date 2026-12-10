@@ -258,6 +258,8 @@ pub struct App {
     idle: f32,
     strip: std::cell::RefCell<Option<((u8, bool, u32, u32), Pixmap)>>,
     strip_stale: std::cell::Cell<bool>,
+    /// Rows below this y (in the coordinates being drawn) are skipped. Infinite while building the tall strip.
+    cull_to: std::cell::Cell<f32>,
     drawer_a: f32,
     chip_x: f32,
     chip_w: f32,
@@ -292,7 +294,7 @@ impl App {
             bypass: false, preset: 0, strategy: 1, rules_on: [true; 5], log_filter: 0, logs_cleared: false,
             scroll: 0.0, auto_connect: true, time: 0.0,
             menu_btn: None, top_cap: None, chip: None, slider: None, drawer: None, pop: None, pop_kind: 0,
-            flat_drawer: false, flat_pop: false, btn_gone: false, hdr_vis: true, idle: 1.0, strip: Default::default(), strip_stale: std::cell::Cell::new(true), drawer_a: 0.0, chip_x: 12.0, chip_w: 100.0, knob: 0.0, drag: false, nudge: 0.0, content_dirty: true,
+            flat_drawer: false, flat_pop: false, btn_gone: false, hdr_vis: true, idle: 1.0, strip: Default::default(), strip_stale: std::cell::Cell::new(true), cull_to: std::cell::Cell::new(f32::INFINITY), drawer_a: 0.0, chip_x: 12.0, chip_w: 100.0, knob: 0.0, drag: false, nudge: 0.0, content_dirty: true,
         };
         app.refresh();
         app.sync_glass();
@@ -776,7 +778,8 @@ impl App {
     fn add_subscription(&mut self, url: &str) {
         if !(url.starts_with("http://") || url.starts_with("https://")) { return self.say("Copy the subscription link first"); }
         if self.store.groups.len() >= 3 { return self.say("At most 3 groups"); }
-        let name: String = url.split("://").nth(1).unwrap_or(url).split(['/', '?']).next().unwrap_or("sub").chars().take(14).collect();
+        let host: String = url.split("://").nth(1).unwrap_or(url).split(['/', '?']).next().unwrap_or("").chars().take(14).collect();
+        let name = if host.is_empty() { format!("Sub {}", self.store.groups.len()) } else { host };
         let g = self.store.add_group(&name, url);
         self.group = g; self.persist(); self.refresh();
         self.engine.update_subscriptions(&self.store); self.busy = 30.0;
@@ -1105,7 +1108,7 @@ impl App {
                 let mut ry = y;
                 let n = rows.len();
                 for (i, r) in rows.iter().enumerate() {
-                    if ry + r.h > -8.0 && ry < h() + 8.0 { self.draw_row(cv, text, r, ry, i + 1 < n); }
+                    if ry + r.h > -8.0 && ry < self.cull_to.get() { self.draw_row(cv, text, r, ry, i + 1 < n); }
                     ry += r.h;
                 }
             }
@@ -1267,6 +1270,7 @@ impl App {
                 let mut sp = match slot.take() { Some((_, p)) if p.width() == pw && p.height() == strip_h => p, _ => Pixmap::new(pw, strip_h).expect("strip") };
                 sp.fill(tiny_skia::Color::from_rgba8(b[0], b[1], b[2], b[3]));
                 {
+                    self.cull_to.set(f32::INFINITY);
                     let mut c = Canvas { pm: &mut sp, s: scale, mirror: false };
                     let mut y = 0.0;
                     for it in &items { self.draw_item(&mut c, text, it, y); y += item_h(it); }
@@ -1286,6 +1290,7 @@ impl App {
                 }
             }
         } else {
+            self.cull_to.set(h() + 8.0);
             let mut cv = Canvas { pm, s: scale, mirror: false };
             let mut y = self.origin() - self.scroll;
             for it in &items {
